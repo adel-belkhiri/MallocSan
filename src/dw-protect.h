@@ -57,6 +57,42 @@ size_t dw_get_size(void *ptr);
 void* dw_get_base_addr(void *ptr);
 
 /*
+ * Layout of a tainted pointer.
+ *
+ * The object ID (taint tag) is stored in bits 47 through 62, giving 16 tag bits:
+ * tag 0 means "no taint" and tags 1 to 65535 identify protected objects.
+ *
+ * Bit 47 is available because, with 4-level paging, user-space addresses are
+ * below 2^47: bits 47 to 63 of a valid user pointer are all zero. Setting any
+ * tag bit makes bits 47 to 63 no longer all equal, so the address is
+ * noncanonical and dereferencing it faults. An allocation whose address does
+ * not fit below 2^47 (possible only with 5-level paging and an explicit high
+ * mmap hint) is left untainted, see dw_protect().
+ *
+ * Bit 63 is never part of the tag. A value with bit 63 set is treated as not
+ * tainted, which keeps negative integers (indices, displacements, error
+ * sentinels such as (void *)-1) and the scale-2 compound-taint residue from
+ * being mistaken for tainted pointers.
+ */
+#define DW_TAG_SHIFT 47
+#define DW_TAG_BITS  16
+#define DW_TAG_MASK  ((uintptr_t)0x7fff800000000000ULL)
+#define DW_ADDR_MASK ((uintptr_t)0x00007fffffffffffULL)
+#define DW_MSB_MASK  ((uintptr_t)1 << 63)
+
+/* Largest object ID that fits in the tag. */
+#define DW_OID_MAX   ((1u << DW_TAG_BITS) - 1)
+
+/*
+ * Extract the object ID from a pointer value. The caller must have ruled out
+ * bit 63 (see dw_is_protected) when the value may not be a pointer.
+ */
+static inline unsigned dw_ptr_oid(uintptr_t p)
+{
+	return (unsigned)((p & DW_TAG_MASK) >> DW_TAG_SHIFT);
+}
+
+/*
  * Check if the object is protected (the pointer carries a taint tag).
  *
  * Defined inline in the header because this is on the steady-state patched
@@ -67,11 +103,11 @@ static inline bool dw_is_protected(const void *ptr)
 {
 	uintptr_t p = (uintptr_t)ptr;
 
-	/* No taint when the MSB is set or when the 15-bit tag field is zero
+	/* No taint when the MSB is set or when the tag field is zero
 	 * (this also covers the null pointer). */
-	if (unlikely(p & (1ULL << 63)))
+	if (unlikely(p & DW_MSB_MASK))
 		return false;
-	return (p >> 48) != 0;
+	return (p & DW_TAG_MASK) != 0;
 }
 
 /* Return the untainted pointer (inlined for the same reason as above). */
@@ -79,7 +115,7 @@ static inline void *dw_unprotect(const void *ptr)
 {
 	if (!dw_is_protected(ptr))
 		return (void *)ptr;
-	return (void *)((uintptr_t)ptr & (uintptr_t)0x0000ffffffffffffULL);
+	return (void *)((uintptr_t)ptr & DW_ADDR_MASK);
 }
 
 /*

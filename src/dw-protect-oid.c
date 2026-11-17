@@ -7,8 +7,8 @@
 #include "dw-log.h"
 
 
-const uintptr_t taint_mask =    (uintptr_t)0xffff000000000000;
-const uintptr_t untaint_mask =  (uintptr_t)0x0000ffffffffffff;
+const uintptr_t taint_mask =    DW_TAG_MASK;
+const uintptr_t untaint_mask =  DW_ADDR_MASK;
 
 /*
  * Table of malloc objects tracked by tainted pointers.
@@ -32,26 +32,24 @@ struct object_id {
 };
 
 /*
- * We use the upper 2 bytes of the pointer to store an object ID (taint tag),
- * so the ID is limited to a 16-bit value (< 2^16).
+ * The object ID (taint tag) is stored in the 16-bit tag field of the pointer,
+ * bits 47 to 62 (see dw-protect.h). Bit 63 stays clear so that the resulting
+ * 64-bit value is not interpreted as a negative signed integer.
  *
- * The top bit of the tag (bit 15) must be 0 so that the resulting 64-bit
- * value is not interpreted as a negative signed integer. This restricts
- * valid tags to the range 0x0000–0x7FFF (2^15 possible values).
- *
- * We reserve tag 0 (0x0000) to mean "no taint", so we can use tags
- * 0x0001–0x7FFF, i.e., up to 2^15 - 1 = 32767 distinct tainted IDs.
+ * Tag 0 means "no taint", so the usable IDs are 1 to DW_OID_MAX (65535). The
+ * table has one entry per tag value; entry 0 is never used.
  */
-static const unsigned oids_size = 32767;
+#define DW_OIDS_SIZE (DW_OID_MAX + 1)
+static const unsigned oids_size = DW_OIDS_SIZE;
 /* Packed free-list head: lower 16 bits = head index, upper bits = ABA counter. */
 static _Atomic uint64_t oids_head = 0;
-static struct object_id oids[32767];
+static struct object_id oids[DW_OIDS_SIZE];
 
 /*
  *
  * A hot loop that repeatedly dereferences pointers into the same object hits
  * the same OID millions of times; each hit otherwise reloads base_addr/size
- * from the shared ~768 KB oids[] array -- a likely cache miss on a random slot.
+ * from the shared ~1.5 MB oids[] array -- a likely cache miss on a random slot.
  * This thread-local entry memoises {base,size} for the last validated OID so a
  * repeat hit collapses to two integer compares against a thread-private line.
  *
@@ -250,10 +248,10 @@ DW_INTERNAL bool dw_check_access_ctx(const void *ptr, size_t size,
 	uintptr_t raw_addr = (uintptr_t)ptr;
 
 	/* Skip checking for pointers with MSB set */
-	if (unlikely(raw_addr & (1ULL << 63)))
+	if (unlikely(raw_addr & DW_MSB_MASK))
 		return true;
 
-	unsigned oid = raw_addr >> 48;
+	unsigned oid = dw_ptr_oid(raw_addr);
 	uintptr_t real_addr = raw_addr & untaint_mask;
 
 	/* Skip checking when the pointer does not hold a taint */
@@ -340,10 +338,10 @@ DW_INTERNAL bool dw_access_in_bounds(const void *ptr, size_t size)
 	uintptr_t raw_addr = (uintptr_t)ptr;
 
 	/* Pointers with MSB set are not checked (mirrors dw_check_access_ctx). */
-	if (unlikely(raw_addr & (1ULL << 63)))
+	if (unlikely(raw_addr & DW_MSB_MASK))
 		return true;
 
-	unsigned oid = raw_addr >> 48;
+	unsigned oid = dw_ptr_oid(raw_addr);
 	uintptr_t real_addr = raw_addr & untaint_mask;
 
 	if (oid == 0)
@@ -364,10 +362,11 @@ DW_INTERNAL bool dw_access_in_bounds(const void *ptr, size_t size)
 
 size_t dw_get_size(void *ptr)
 {
-	unsigned oid = (uintptr_t) ptr >> 48;
-
-	if (oid == 0)
+	/* Not tainted (this includes values with the MSB set). */
+	if (!dw_is_protected(ptr))
 		return malloc_usable_size(ptr);
+
+	unsigned oid = dw_ptr_oid((uintptr_t) ptr);
 
 	if (unlikely(oid > oids_size - 1))
 		goto invalid;
@@ -382,10 +381,11 @@ invalid:
 
 void* dw_get_base_addr(void *ptr)
 {
-	unsigned oid = (uintptr_t) ptr >> 48;
-
-	if (oid == 0)
+	/* Not tainted (this includes values with the MSB set). */
+	if (!dw_is_protected(ptr))
 		return 0;
+
+	unsigned oid = dw_ptr_oid((uintptr_t) ptr);
 
 	if (unlikely(oid > oids_size - 1))
 		goto invalid;
@@ -404,6 +404,14 @@ invalid:
  */
 static void *dw_protect(void *ptr, size_t size, void* caller)
 {
+	/*
+	 * The tag field must be free: an address that does not fit below
+	 * 2^DW_TAG_SHIFT (5-level paging with a high mmap hint) cannot carry a
+	 * taint, so the object stays unprotected.
+	 */
+	if (unlikely((uintptr_t)ptr & ~DW_ADDR_MASK))
+		return ptr;
+
 	unsigned oid = dw_oid_alloc();
 	if (unlikely(oid == 0)) {
 		//DW_LOG(WARNING, PROTECT, "OID table //exhausted, cannot taint pointer %p\n", ptr);
@@ -415,7 +423,7 @@ static void *dw_protect(void *ptr, size_t size, void* caller)
 	atomic_store_explicit(&oids[oid].base_addr, ptr, memory_order_release);
 
 	uintptr_t p   = (uintptr_t)ptr & ~taint_mask;       // clear tag field
-	uintptr_t tag = (uintptr_t)oid << 48;
+	uintptr_t tag = (uintptr_t)oid << DW_TAG_SHIFT;
 
 	return (void *) (p | tag);
 }
@@ -428,7 +436,7 @@ DW_INTERNAL inline void *dw_reprotect(const void *ptr, const void *old_ptr)
 	if (unlikely(!ptr))
 		return NULL;
 
-	if (unlikely((uintptr_t)old_ptr & (1ULL << 63))) /*MSB*/
+	if (unlikely((uintptr_t)old_ptr & DW_MSB_MASK))
 		return (void*) ptr;
 
 	uintptr_t taint_bits = (uintptr_t) old_ptr & taint_mask;
@@ -438,7 +446,7 @@ DW_INTERNAL inline void *dw_reprotect(const void *ptr, const void *old_ptr)
 		return (void *)ptr;
 
 	// Decode tag
-	uintptr_t oid = taint_bits >> 48;
+	uintptr_t oid = taint_bits >> DW_TAG_SHIFT;
 
 	/*
 	 * The saved taint cannot be reapplied: there is no live object to re-tag.
@@ -501,13 +509,16 @@ void *dw_malloc_protect(size_t size, void* caller)
  */
 void dw_free_protect(void *ptr)
 {
-	unsigned oid = (uintptr_t) ptr >> 48;
-
-	/* Untainted pointer: nothing is tracked, free the raw allocation. */
-	if (oid == 0) {
+	/*
+	 * Untainted pointer (this includes values with the MSB set): nothing is
+	 * tracked, free the raw allocation.
+	 */
+	if (!dw_is_protected(ptr)) {
 		__libc_free(ptr);
 		return;
 	}
+
+	unsigned oid = dw_ptr_oid((uintptr_t) ptr);
 
 	if (oid > oids_size - 1) {
 		DW_LOG(WARNING, PROTECT, "Invalid free: taint %u out of range for %p\n", oid, ptr);

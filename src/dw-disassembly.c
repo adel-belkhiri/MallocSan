@@ -816,8 +816,8 @@ static bool get_function_bounds(uintptr_t ip, uintptr_t *start, uintptr_t *end)
  * Upper bound on the magnitude of an accumulated constant pointer-walk delta the
  * forward scan will track. Real constant adjustments (`add p, 8`, page strides)
  * are tiny; this cap exists only to keep base_addr + delta far from wrapping the
- * object-id field in bits 48-63 of a tainted pointer. Well beyond any plausible
- * in-window walk, nowhere near the 48-bit boundary. Exceeding it stops tracking
+ * object-id field (bits 47-62) of a tainted pointer. Well beyond any plausible
+ * in-window walk, nowhere near the 47-bit boundary. Exceeding it stops tracking
  * (the instruction then takes the normal reg-modified stop), which is safe.
  */
 #define DW_MAX_PTR_WALK_DELTA (1LL << 30)
@@ -2739,7 +2739,7 @@ DW_INTERNAL void dw_unprotect_context(struct patch_exec_context *ctx)
 				mem_rt->base_taint = valueb;
 				/* Footprint entries bounds-check the full fixed-field range before
 				 * stripping.  Use the tainted valueb: dw_check_access_ctx extracts
-				 * the OID from bits 48-63 and skips the check when oid==0 (a clean
+				 * the OID from the tag field and skips the check when oid==0 (a clean
 				 * pointer would silently pass). Gated on deferred_post_handler: the
 				 * widened footprint is only reachable straight-line when the base is
 				 * actually stripped for the window; if the patch path abandoned
@@ -2830,7 +2830,7 @@ DW_INTERNAL bool dw_loop_exit_activate_context(struct insn_entry *entry, ucontex
 
 		/* Bounds-check the fault EA (or the full footprint when wider) against
 		 * the live object.  Use the tainted valueb: dw_check_access extracts the
-		 * OID from bits 48-63 and returns early with oid==0 for a clean pointer. */
+		 * OID from the tag field and returns early with oid==0 for a clean pointer. */
 		if (entry->footprint_check) {
 			size_t footprint_size = (size_t)(entry->footprint_disp_hi - entry->footprint_disp_lo);
 			dw_check_access((void *)(valueb + entry->footprint_disp_lo), footprint_size);

@@ -65,10 +65,10 @@ dw_sib_effective_address(uintptr_t base, uintptr_t index, int scale, int64_t dis
  * index alone), and the aggregate EA computed from the *original* register
  * values carries an object-id.
  *
- * The base value on its own is deliberately NOT consulted. Its top 16 bits are
- * roughly -(scale - 1) * oid modulo 2^16: for scale 2 the MSB is always set, but
- * for scale 4/8 and larger object-ids the product wraps and the residue can look
- * exactly like a protected pointer (MSB clear, nonzero tag). Stripping that
+ * The base value on its own is deliberately NOT consulted. Its tag field and MSB
+ * (bits 47-63) hold roughly -(scale - 1) * oid modulo 2^17: for scale 2 the MSB
+ * is always set, but for scale 4/8 and larger object-ids the product wraps and
+ * the residue can look exactly like a protected pointer (MSB clear, nonzero tag). Stripping that
  * bogus "tag" destroys the bits that cancel the scaled index, so the access
  * refaults on a noncanonical address. A protected index scaled by more than 1
  * cannot form a valid address unless the base cancels the extra taint, so when

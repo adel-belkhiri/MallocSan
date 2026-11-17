@@ -5,14 +5,14 @@
 #include "stdint.h"
 
 /*
- * This is mostly a stub for now. We taint pointers with 0x0001 in the MS bytes
+ * This is mostly a stub for now. We taint pointers with object ID 1 in the tag field
  * Normally we would keep an object table with the bounds of each object
  * and use the object id as taint. We would add a dw_check_access function.
  */
 
-const uintptr_t taint_mask    = (uintptr_t) 0xffff000000000000;
-const uintptr_t untaint_mask  = (uintptr_t) 0x0000ffffffffffff;
-const uintptr_t default_taint = (uintptr_t) 0x0001000000000000;
+const uintptr_t taint_mask    = DW_TAG_MASK;
+const uintptr_t untaint_mask  = DW_ADDR_MASK;
+const uintptr_t default_taint = (uintptr_t) 1 << DW_TAG_SHIFT;
 
 /* Start without protecting objects, wait until libdw is fully initialized */
 __thread bool dw_protect_active __attribute__((tls_model("initial-exec"))) = false;

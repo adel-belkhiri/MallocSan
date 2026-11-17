@@ -38,8 +38,8 @@ if [ ! -f "$SO" ]; then
 	exit 2
 fi
 
-gcc -O0 -Wall -Wextra -rdynamic "$ROOT/tests/compound-sib.c" -o "$BIN_PROBE" &&
-gcc -O0 -Wall -Wextra -DCSIB_NO_SYMBOL_INFO "$ROOT/tests/compound-sib.c" -o "$BIN_STEP" || {
+gcc -O0 -Wall -Wextra -I"$ROOT/src" -rdynamic "$ROOT/tests/compound-sib.c" -o "$BIN_PROBE" &&
+gcc -O0 -Wall -Wextra -I"$ROOT/src" -DCSIB_NO_SYMBOL_INFO "$ROOT/tests/compound-sib.c" -o "$BIN_STEP" || {
 	echo "FAIL: could not build the test"; exit 1; }
 
 fail=0
@@ -136,23 +136,24 @@ run_oob_case() {
 }
 
 for path in probe step; do
-	# Scale 2: the residue never looks protected.
+	# Scale 2: the residue never looks protected, up to the largest object-id.
 	run_case "$path" 2 100 0
-	run_case "$path" 2 20000 0
+	run_case "$path" 2 40000 0
+	run_case "$path" 2 65535 0
 
-	# Scale 4: the residue looks protected once 3 * oid wraps past 0x8000.
+	# Scale 4: the residue looks protected once 3 * oid wraps past 0x10000.
 	run_case "$path" 4 100 0
-	run_case "$path" 4 12000 1
-	run_case "$path" 4 20000 1
+	run_case "$path" 4 24000 1
+	run_case "$path" 4 40000 1
 
-	# Scale 8: the residue looks protected once 7 * oid wraps past 0x8000.
+	# Scale 8: the residue looks protected once 7 * oid wraps past 0x10000.
 	run_case "$path" 8 100 0
-	run_case "$path" 8 5000 1
-	run_case "$path" 8 9000 1
+	run_case "$path" 8 10000 1
+	run_case "$path" 8 18000 1
 
 	# A compound access past the object must still be reported.
 	run_oob_case "$path" 100
-	run_oob_case "$path" 12000
+	run_oob_case "$path" 40000
 done
 
 echo "----"

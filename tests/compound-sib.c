@@ -8,11 +8,11 @@
  *   base  = -(scale - 1) * P       (a residue that cancels the scaled taint)
  *   load  [base + index * scale]   == [P]
  *
- * The top 16 bits of the residue are roughly -(scale - 1) * oid modulo 2^16.
- * For scale 2 the MSB is always set, so the residue never looks protected. For
- * scale 4 and 8 the product wraps once the object-id is large enough (from
- * about 10923 for scale 4 and 4681 for scale 8) and the residue looks exactly
- * like a protected pointer. MallocSan used to strip both registers in that
+ * The tag field and MSB of the residue (bits 47-63) hold roughly
+ * -(scale - 1) * oid modulo 2^17. For scale 2 the MSB is always set, so the
+ * residue never looks protected. For scale 4 and 8 the product wraps once the
+ * object-id is large enough (from about 21846 for scale 4 and 9363 for scale 8)
+ * and the residue looks exactly like a protected pointer. MallocSan used to strip both registers in that
  * case, which made the access refault on a noncanonical address and abort.
  *
  * Usage: compound-sib <scale: 2|4|8|oob> <target_oid>
@@ -31,12 +31,16 @@
  * the patch fails and MallocSan services the access on its single-step path,
  * so both handling paths can be covered.
  *
+ * Build with -I src: the tag layout comes from dw-protect.h.
+ *
  * See tests/compound-sib-check.sh.
  */
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+#include "dw-protect.h"
 
 #define MAGIC 0x5a5a1234u
 
@@ -93,12 +97,6 @@ extern uint32_t csib2(void *p), csib4(void *p), csib8(void *p), csib4oob(void *p
 
 #define OBJECT_SIZE 64
 
-/* Same rule as dw_is_protected() in src/dw-protect.h. */
-static int looks_protected(uintptr_t v)
-{
-	return !(v >> 63) && (v >> 48) != 0;
-}
-
 int main(int argc, char **argv)
 {
 	if (argc != 3) {
@@ -144,7 +142,7 @@ int main(int argc, char **argv)
 	uintptr_t base = (uintptr_t)0 - (scale - 1) * P;
 
 	printf("scale=%u oid=%lu residue_looks_protected=%d\n", scale,
-	       (unsigned long)(P >> 48), looks_protected(base));
+	       (unsigned long)dw_ptr_oid(P), dw_is_protected((void *)base));
 	fflush(stdout);
 
 	int bad = 0;
