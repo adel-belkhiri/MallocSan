@@ -281,6 +281,20 @@ static bool prepare_patch_disabled_step(const struct insn_entry *entry, ucontext
 			index_protected = dw_is_protected((void *)valuei);
 		}
 
+		/*
+		 * Compound taint: the protected object-id is carried by the aggregate
+		 * base+index*scale+disp, not by a single register. The base then holds
+		 * a scaled taint residue, never a protected pointer, even when its top
+		 * bits happen to look like a tag (see
+		 * dw_sib_base_carries_compound_taint).
+		 */
+		bool compound = re_base && re_base->ucontext_index >= 0 &&
+				dw_sib_base_carries_compound_taint(valueb, valuei, mem->scale,
+								   mem->displacement,
+								   index_protected);
+		if (compound)
+			base_protected = false;
+
 		if (base_protected) {
 			bool reprotect = ((mem->base_access & CS_AC_WRITE) == 0);
 			step_state_add_reg(re_base->ucontext_index, valueb, reprotect);
@@ -295,17 +309,12 @@ static bool prepare_patch_disabled_step(const struct insn_entry *entry, ucontext
 		}
 
 		/*
-		 * Compound taint: the protected object-id is carried by the aggregate
-		 * base+index*scale+disp, not by a single register. Only the index was
-		 * untainted above; the base holds a scaled taint residue with its MSB
-		 * set. Rewrite the base to an execution value so the single-stepped
-		 * instruction lands on the clean target, and remember to restore the
-		 * original base verbatim after the step.
+		 * Compound taint: only the index was untainted above. Rewrite the base
+		 * to an execution value so the single-stepped instruction lands on the
+		 * clean target, and remember to restore the original base verbatim
+		 * after the step.
 		 */
-		if (re_base && re_base->ucontext_index >= 0 &&
-		    dw_sib_base_carries_compound_taint(valueb, valuei, mem->scale,
-						       mem->displacement, base_protected,
-						       index_protected)) {
+		if (compound) {
 			uintptr_t valuei_clean = (uintptr_t)dw_unprotect((void *)valuei);
 			uintptr_t valueb_exec = dw_sib_compound_base_exec(
 				valueb, valuei, valuei_clean, mem->scale, mem->displacement);

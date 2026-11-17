@@ -1749,6 +1749,16 @@ fill_memory_operand(struct memory_arg* m, struct memory_arg_runtime* m_rt, const
 			register_is_protected = true;
 		}
 
+		/*
+		 * Compound taint: the base is a residue, not a protected pointer, even
+		 * when its top bits happen to look like a tag (see
+		 * dw_sib_base_carries_compound_taint).
+		 */
+		if (m_rt->base_taint &&
+		    dw_sib_base_carries_compound_taint(base_addr, index_addr, scale, displacement,
+						       m_rt->index_taint != 0))
+			m_rt->base_taint = 0;
+
 		// The memory address is given by base + (index * scale) + displacement
 		addr = base_addr + (index_addr * scale) + displacement;
 
@@ -2164,7 +2174,6 @@ static bool dw_populate_instruction_entry(instruction_table *table, struct insn_
 		if (dw_sib_base_carries_compound_taint(
 			    entry_rt.arg_m[i].base_addr, entry_rt.arg_m[i].index_addr,
 			    entry->arg_m[i].scale, entry->arg_m[i].displacement,
-			    entry_rt.arg_m[i].base_taint != 0,
 			    entry_rt.arg_m[i].index_taint != 0)) {
 			need_immediate_reprotection = true;
 			has_compound = true;
@@ -2550,42 +2559,46 @@ static void check_sib_access(struct memory_arg *mem, struct memory_arg_runtime* 
 	mem_rt->restore_base = false;
 
 	index_is_protected = false;
-	base_is_protected = dw_is_protected((void *) valueb);
 
 	const struct reg_entry *re = mem->index_re;
 	if (re != NULL && regi != X86_REG_INVALID) {
 		valuei = dw_get_register(ctx, re->libpatch_index);
 		mem_rt->index_addr = valuei_clean = valuei;
 		index_is_protected = dw_is_protected((void *) valuei);
-
-		if (index_is_protected) {
-			if (base_is_protected)
-				DW_LOG(WARNING, DISASSEMBLY, "Both index and base tainted for mem arg %u\n", idx);
-
-			mem_rt->index_taint = valuei;
-			valuei_clean = (uintptr_t) dw_unprotect((void *) valuei);
-			dw_set_register(ctx, re->libpatch_index, valuei_clean);
-
-		} else {
-			mem_rt->index_taint = 0;
-		}
 	}
 
 	/*
 	 * Compound taint: the protected object-id is carried by the aggregate
 	 * base + index*scale + disp, not by a single register. The base holds a
-	 * scaled taint residue whose MSB is set, so dw_is_protected() rejects it
-	 * and only the index gets untainted above. Left alone, the out-of-line
+	 * scaled taint residue, which is never a protected pointer even when its
+	 * top bits look like a tag (dw_unprotect_context left it untouched for
+	 * the same reason).
+	 */
+	bool compound = dw_sib_base_carries_compound_taint(valueb, valuei, mem->scale,
+							   mem->displacement,
+							   index_is_protected);
+	base_is_protected = !compound && dw_is_protected((void *) valueb);
+
+	if (index_is_protected) {
+		if (base_is_protected)
+			DW_LOG(WARNING, DISASSEMBLY, "Both index and base tainted for mem arg %u\n", idx);
+
+		mem_rt->index_taint = valuei;
+		valuei_clean = (uintptr_t) dw_unprotect((void *) valuei);
+		dw_set_register(ctx, re->libpatch_index, valuei_clean);
+	} else {
+		mem_rt->index_taint = 0;
+	}
+
+	/*
+	 * Only the index was untainted above. Left alone, the out-of-line
 	 * instruction copy would refault on a noncanonical effective address.
 	 *
 	 * Rewrite the base to an execution value so the executed EA equals the
-	 * clean target, and remember to restore the original (tainted) base in
-	 * the post handler. Detection is self-certifying: an unrelated base will
-	 * not make the aggregate resolve to a live object-id.
+	 * clean target, and remember to restore the original base verbatim in
+	 * the post handler.
 	 */
-	if (unlikely(dw_sib_base_carries_compound_taint(valueb, valuei, mem->scale,
-						   mem->displacement, base_is_protected,
-						   index_is_protected))) {
+	if (unlikely(compound)) {
 		const struct reg_entry *reb = mem->base_re;
 		if (reb != NULL && mem->base != X86_REG_INVALID) {
 			uintptr_t valueb_exec = dw_sib_compound_base_exec(
@@ -2707,7 +2720,22 @@ DW_INTERNAL void dw_unprotect_context(struct patch_exec_context *ctx)
 			valueb = dw_get_register(ctx, reb->libpatch_index);
 			mem_rt->base_addr = valueb;
 
-			if (dw_is_protected((void *) valueb)) {
+			/*
+			 * A compound-taint base is a residue whose top bits may look like
+			 * a tag; it must not be stripped or retainted as a pointer.
+			 * check_sib_access() below rewrites and restores it instead.
+			 */
+			bool base_tagged = dw_is_protected((void *) valueb);
+			if (unlikely(base_tagged && mem->scale > 1 && mem->index_re != NULL &&
+				     reg_is_gpr(mem->index))) {
+				uintptr_t valuei = dw_get_register(ctx, mem->index_re->libpatch_index);
+				if (dw_sib_base_carries_compound_taint(valueb, valuei, mem->scale,
+								       mem->displacement,
+								       dw_is_protected((void *) valuei)))
+					base_tagged = false;
+			}
+
+			if (base_tagged) {
 				mem_rt->base_taint = valueb;
 				/* Footprint entries bounds-check the full fixed-field range before
 				 * stripping.  Use the tainted valueb: dw_check_access_ctx extracts

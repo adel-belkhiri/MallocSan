@@ -57,24 +57,31 @@ dw_sib_effective_address(uintptr_t base, uintptr_t index, int scale, int64_t dis
  * valid object-id. The shape the compiler typically emits is:
  *
  *   index = P + c1               (recognized as protected)
- *   base  = (1 - scale) * P + c2 (looks non-canonical/negative, NOT protected)
+ *   base  = (1 - scale) * P + c2 (a residue, not a protected pointer)
  *   EA    = base + index*scale + disp  ==  P + offset  (protected)
  *
  * We detect it generically and coefficient-agnostically: the index is the
- * protected operand, the base is not individually protected, scale > 1 (so the
- * taint cannot be carried cleanly by the index alone), and the aggregate EA
- * computed from the *original* register values resolves to a live object-id.
- * The final dw_is_protected() check is self-certifying: an unrelated base value
- * will not make the aggregate resolve to a live object-id.
+ * protected operand, scale > 1 (so the taint cannot be carried cleanly by the
+ * index alone), and the aggregate EA computed from the *original* register
+ * values carries an object-id.
+ *
+ * The base value on its own is deliberately NOT consulted. Its top 16 bits are
+ * roughly -(scale - 1) * oid modulo 2^16: for scale 2 the MSB is always set, but
+ * for scale 4/8 and larger object-ids the product wraps and the residue can look
+ * exactly like a protected pointer (MSB clear, nonzero tag). Stripping that
+ * bogus "tag" destroys the bits that cancel the scaled index, so the access
+ * refaults on a noncanonical address. A protected index scaled by more than 1
+ * cannot form a valid address unless the base cancels the extra taint, so when
+ * this predicate holds the base IS a residue, whatever it looks like. Callers
+ * must then treat the base as unprotected and use dw_sib_compound_base_exec().
  *
  * `base`/`index` are the original (pre-untaint) register values.
  */
 static inline bool
 dw_sib_base_carries_compound_taint(uintptr_t base, uintptr_t index, int scale,
-				   int64_t disp, bool base_protected,
-				   bool index_protected)
+				   int64_t disp, bool index_protected)
 {
-	if (base_protected || !index_protected || scale <= 1)
+	if (!index_protected || scale <= 1)
 		return false;
 
 	return dw_is_protected((void *)dw_sib_effective_address(base, index, scale, disp));
