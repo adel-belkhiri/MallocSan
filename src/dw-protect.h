@@ -50,6 +50,20 @@ DW_INTERNAL bool dw_check_access_ctx(const void *ptr, size_t size,
  */
 DW_INTERNAL bool dw_access_in_bounds(const void *ptr, size_t size);
 
+/*
+ * Bound for a read through ptr whose length is not known in advance (string
+ * scans in the libc wrappers). For a protected pointer into a live object,
+ * store in *avail the number of bytes from ptr to the end of the object and
+ * return true; ptr may point exactly at the end (*avail = 0).
+ *
+ * Return false, leaving *avail unchanged, when there is no bound to enforce:
+ * ptr is unprotected, or it lies outside its object, which has then just been
+ * reported like any out-of-bounds access. A protected pointer whose object is
+ * freed (or whose tag names no object) is reported as a fatal error, since the
+ * memory behind it may already be unmapped.
+ */
+DW_INTERNAL bool dw_object_avail(const void *ptr, size_t *avail);
+
 /* Get the allocated size of a protected object */
 size_t dw_get_size(void *ptr);
 

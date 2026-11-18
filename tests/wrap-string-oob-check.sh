@@ -16,6 +16,17 @@
 #      scanning past n and faulting.
 #   4. strncpy-oob: a source read past its protected object must still be
 #      reported once the scan is limited to n bytes.
+#   5. Protected strings are scanned within their object: exactly terminated
+#      strings, comparisons that differ before an object ends, and n = 0
+#      calls run clean; a missing NUL is reported as an overflow of exactly
+#      1 byte (the first byte past the object), before the scan leaves it;
+#      a freed object is reported as a stale pointer instead of faulting.
+#
+# A "yes" case passes when the log contains the given pattern (by default
+# the out-of-bounds marker); the program may abort or go on after it,
+# depending on the report level. Logging runs at WARNING level so that
+# out-of-bounds reports show whether they are logged as warnings or errors.
+# A case exiting 77 is skipped.
 #
 # Usage (from the repo root):
 #   tests/wrap-string-oob-check.sh
@@ -28,6 +39,9 @@ cd "$ROOT" || exit 2
 SO="$ROOT/build/src/.libs/libmallocsan.so"
 BIN="${TMPDIR:-/tmp}/wrap-string-oob"
 MARKER="Out-of-bounds access detected"
+STALE="Access through a freed or invalid pointer"
+IN_WRAPPER="Signal received while within wrappers"
+BY_ONE="overflows allocation by 1 bytes"
 
 if [ ! -f "$SO" ]; then
 	echo "SKIP: $SO not built (run make -C build first)"
@@ -44,24 +58,33 @@ gcc -O2 -Wall -Wextra -fno-builtin -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=0 \
 
 fail=0
 
-run_case() { # <mode> <expect_marker: yes|no>
-	local mode="$1" expect_marker="$2"
+run_case() { # <mode> <expect_marker: yes|no> [pattern]
+	local mode="$1" expect_marker="$2" pattern="${3:-$MARKER}"
 	local log="${TMPDIR:-/tmp}/wrap-string-oob-$mode.log"
 
 	env LD_LIBRARY_PATH="$ROOT/external/libolx/lib:$ROOT/external/libpatch/src/lib" \
 	    LD_PRELOAD="$SO" \
-	    DW_MIN_SIZE=1 DW_LOG_LEVEL=0 DW_SHOW_BANNER=0 \
+	    DW_MIN_SIZE=1 DW_LOG_LEVEL=1 DW_SHOW_BANNER=0 \
 	    "$BIN" "$mode" 1>/dev/null 2>"$log"
 	local rc=$?
 
+	if [ "$rc" -eq 77 ]; then
+		echo "SKIP: $mode (memory layout could not be arranged)"
+		return
+	fi
+
 	local has_marker=0
-	grep -q "$MARKER" "$log" && has_marker=1
+	if [ "$expect_marker" = yes ]; then
+		grep -qF -- "$pattern" "$log" && has_marker=1
+	else
+		grep -qE "$MARKER|$STALE|$IN_WRAPPER" "$log" && has_marker=1
+	fi
 
 	if [ "$expect_marker" = yes ]; then
 		if [ "$has_marker" -eq 1 ]; then
-			echo "PASS: $mode reported the out-of-bounds access"
+			echo "PASS: $mode reported: $pattern"
 		else
-			echo "FAIL: $mode expected an OOB report, got none (rc=$rc, log: $log)"
+			echo "FAIL: $mode expected a report with \"$pattern\", got none (rc=$rc, log: $log)"
 			fail=1
 		fi
 	else
@@ -79,6 +102,15 @@ run_case strncat-oob yes
 run_case wcscpy-fit  no
 run_case wcscpy-oob  yes
 run_case strn-unterminated no
-run_case strncpy-oob       yes
+run_case strncpy-oob       yes "$BY_ONE"
+run_case string-fit        no
+run_case compare-mismatch  no
+run_case zero-length       no
+run_case strlen-oob        yes "$BY_ONE"
+run_case end-pointer       yes "$BY_ONE"
+run_case past-end          yes
+run_case strncmp-oob       yes "$BY_ONE"
+run_case use-after-free    yes "$STALE"
+run_case guard-page        yes "$BY_ONE"
 
 exit $fail

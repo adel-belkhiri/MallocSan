@@ -177,6 +177,30 @@ void dw_protect_init()
 	atomic_store_explicit(&oids_head, oids_head_pack(1, 0), memory_order_release);
 }
 
+/*
+ * Name the function containing an allocation call site, for reports. Returns
+ * the function name (possibly written into buf) and sets *offset to the
+ * call site's offset within it.
+ */
+static const char *dw_alloc_site(void *alloc_ip, char *buf, size_t len,
+				 uint64_t *offset)
+{
+	*offset = 0;
+	struct func_cache_entry *e = func_cache_lookup((uintptr_t)alloc_ip);
+	if (!e) {
+		uintptr_t start, end;
+		dw_lookup_symbol((uintptr_t)alloc_ip, buf, len, &start, &end);
+		if (start != 0 && end > start)
+			e = func_cache_insert(start, end, buf);
+	}
+
+	if (e) {
+		*offset = (uintptr_t)alloc_ip - e->start_ip;
+		return e->func_name;
+	}
+	return buf;
+}
+
 static DW_NOINLINE
 void dw_report_oob(unsigned oid, uintptr_t base, size_t sz,
 				   uintptr_t real_addr, size_t size, void *alloc_ip,
@@ -184,20 +208,9 @@ void dw_report_oob(unsigned oid, uintptr_t base, size_t sz,
 {
 	/* Get the symbol of the function where the object was allocated */
 	char proc_name[256];
-	char *proc_name_p = proc_name;
-	uint64_t offset = 0;
-	struct func_cache_entry *e = func_cache_lookup((uintptr_t)alloc_ip);
-	if (!e) {
-		uintptr_t start, end;
-		dw_lookup_symbol((uintptr_t)alloc_ip, proc_name, sizeof(proc_name), &start, &end);
-		if (start != 0 && end > start)
-			e = func_cache_insert(start, end, proc_name);
-	}
-
-	if (e) {
-		proc_name_p = e->func_name;
-		offset = (uintptr_t)alloc_ip - e->start_ip;
-	}
+	uint64_t offset;
+	const char *proc_name_p = dw_alloc_site(alloc_ip, proc_name,
+						sizeof(proc_name), &offset);
 
 	uintptr_t alloc_end  = base + sz;
 	uintptr_t access_end = real_addr + size;
@@ -242,22 +255,15 @@ void dw_report_oob(unsigned oid, uintptr_t base, size_t sz,
 		dw_bt_seed_patch_clear();
 }
 
-DW_INTERNAL bool dw_check_access_ctx(const void *ptr, size_t size,
-				     const struct patch_exec_context *seed_ctx)
+/*
+ * Look up {base, size} of the live object named by oid, through the one-entry
+ * per-thread cache. Returns false when oid names no live object (freed, never
+ * allocated, or out of range). Always inlined: dw_check_access_ctx() is on the
+ * steady-state protected-access path.
+ */
+static DW_ALWAYS_INLINE inline
+bool dw_oid_lookup(unsigned oid, uintptr_t *base_out, size_t *size_out)
 {
-	uintptr_t raw_addr = (uintptr_t)ptr;
-
-	/* Skip checking for pointers with MSB set */
-	if (unlikely(raw_addr & DW_MSB_MASK))
-		return true;
-
-	unsigned oid = dw_ptr_oid(raw_addr);
-	uintptr_t real_addr = raw_addr & untaint_mask;
-
-	/* Skip checking when the pointer does not hold a taint */
-	if (oid == 0)
-		return true;
-
 	uintptr_t base;
 	size_t sz;
 	sig_atomic_t cache_was_active = dw_tls_oid_cache_active;
@@ -286,8 +292,6 @@ DW_INTERNAL bool dw_check_access_ctx(const void *ptr, size_t size,
 invalid:
 			atomic_signal_fence(memory_order_seq_cst);
 			dw_tls_oid_cache_active = cache_was_active;
-			DW_LOG(WARNING, PROTECT,
-				   "Invalid taint value %u for %p\n", oid, ptr);
 			return false;
 		}
 
@@ -307,6 +311,35 @@ invalid:
 	atomic_signal_fence(memory_order_seq_cst);
 	dw_tls_oid_cache_active = cache_was_active;
 
+	*base_out = base;
+	*size_out = sz;
+	return true;
+}
+
+DW_INTERNAL bool dw_check_access_ctx(const void *ptr, size_t size,
+				     const struct patch_exec_context *seed_ctx)
+{
+	uintptr_t raw_addr = (uintptr_t)ptr;
+
+	/* Skip checking for pointers with MSB set */
+	if (unlikely(raw_addr & DW_MSB_MASK))
+		return true;
+
+	unsigned oid = dw_ptr_oid(raw_addr);
+	uintptr_t real_addr = raw_addr & untaint_mask;
+
+	/* Skip checking when the pointer does not hold a taint */
+	if (oid == 0)
+		return true;
+
+	uintptr_t base;
+	size_t sz;
+	if (unlikely(!dw_oid_lookup(oid, &base, &sz))) {
+		DW_LOG(WARNING, PROTECT,
+			   "Invalid taint value %u for %p\n", oid, ptr);
+		return false;
+	}
+
 	/* Check [real_addr, real_addr + size) ⊆ [base, base + sz). */
 	if (unlikely(size > sz || real_addr < base || real_addr > base + sz - size)) {
 		dw_report_oob(oid, base, sz, real_addr, size,
@@ -320,6 +353,58 @@ invalid:
 DW_INTERNAL bool dw_check_access(const void *ptr, size_t size)
 {
 	return dw_check_access_ctx(ptr, size, NULL);
+}
+
+/*
+ * A wrapper is about to read through a protected pointer whose object is no
+ * longer live (or whose tag names no object). Fatal: the memory may already be
+ * unmapped, so there is no safe way to carry on with the libc call. The slot's
+ * alloc_ip still names the call site of the last object that held this id.
+ */
+static DW_NOINLINE void dw_report_stale(unsigned oid, const void *ptr)
+{
+	void *alloc_ip = oid < oids_size ? oids[oid].alloc_ip : NULL;
+	char proc_name[256] = "unknown";
+	const char *site = proc_name;
+	uint64_t offset = 0;
+
+	if (alloc_ip != NULL)
+		site = dw_alloc_site(alloc_ip, proc_name, sizeof(proc_name), &offset);
+
+	DW_LOG_APP(ERROR, PROTECT,
+			"Access through a freed or invalid pointer (oid=%u)\n"
+			"  Pointer:\n"
+			"    addr   = %p\n"
+			"  Last allocation with this object id:\n"
+			"    site   = (%s+0x%lx)\n"
+			"  Backtrace:\n",
+			oid, ptr, site, offset);
+}
+
+DW_INTERNAL bool dw_object_avail(const void *ptr, size_t *avail)
+{
+	if (!dw_is_protected(ptr))
+		return false;
+
+	uintptr_t raw_addr = (uintptr_t)ptr;
+	unsigned oid = dw_ptr_oid(raw_addr);
+	uintptr_t real_addr = raw_addr & untaint_mask;
+	uintptr_t base;
+	size_t sz;
+
+	if (unlikely(!dw_oid_lookup(oid, &base, &sz))) {
+		dw_report_stale(oid, ptr);
+		return false;
+	}
+
+	/* The pointer itself must lie in [base, base + sz]; the end is allowed. */
+	if (unlikely(real_addr < base || real_addr - base > sz)) {
+		dw_report_oob(oid, base, sz, real_addr, 1, oids[oid].alloc_ip, NULL);
+		return false;
+	}
+
+	*avail = base + sz - real_addr;
+	return true;
 }
 
 /*
