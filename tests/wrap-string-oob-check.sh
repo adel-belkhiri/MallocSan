@@ -21,6 +21,11 @@
 #      calls run clean; a missing NUL is reported as an overflow of exactly
 #      1 byte (the first byte past the object), before the scan leaves it;
 #      a freed object is reported as a stale pointer instead of faulting.
+#   6. Collation, matching, search and stpcpy wrappers (strcoll, fnmatch,
+#      strchrnul, rawmemchr, stpcpy, ...): short exact protected strings run
+#      clean with tainted return pointers, unprotected ones pass through, a
+#      missing NUL or byte is reported as a 1-byte overflow, and the
+#      fortified stpcpy variants still enforce destlen.
 #
 # A "yes" case passes when the log contains the given pattern (by default
 # the out-of-bounds marker); the program may abort or go on after it,
@@ -64,7 +69,7 @@ run_case() { # <mode> <expect_marker: yes|no> [pattern]
 
 	env LD_LIBRARY_PATH="$ROOT/external/libolx/lib:$ROOT/external/libpatch/src/lib" \
 	    LD_PRELOAD="$SO" \
-	    DW_MIN_SIZE=1 DW_LOG_LEVEL=1 DW_SHOW_BANNER=0 \
+	    DW_MIN_SIZE=1 DW_LOG_LEVEL=1 DW_SHOW_BANNER=0 LIBC_FATAL_STDERR_=1 \
 	    "$BIN" "$mode" 1>/dev/null 2>"$log"
 	local rc=$?
 
@@ -112,5 +117,14 @@ run_case past-end          yes
 run_case strncmp-oob       yes "$BY_ONE"
 run_case use-after-free    yes "$STALE"
 run_case guard-page        yes "$BY_ONE"
+run_case more-fit          no
+run_case more-untagged     no
+run_case strcoll-oob       yes "$BY_ONE"
+run_case fnmatch-oob       yes "$BY_ONE"
+run_case rawmemchr-oob     yes "$BY_ONE"
+run_case memrchr-oob       yes "$BY_ONE"
+run_case stpcpy-oob        yes "$BY_ONE"
+run_case stpcpy-chk        yes "buffer overflow detected"
+run_case stpncpy-chk       yes "buffer overflow detected"
 
 exit $fail

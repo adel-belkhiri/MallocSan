@@ -5,6 +5,7 @@
 #include <errno.h>
 #include <execinfo.h>
 #include <fcntl.h>
+#include <fnmatch.h>
 #include <libintl.h>
 #include <limits.h>
 #include <linux/openat2.h>
@@ -231,6 +232,19 @@ static char* (*libc_getcwd_chk)(char *buf, size_t size, size_t buflen);
 static size_t (*libc_strspn)(const char *str1, const char *str2);
 static char* (*libc_strstr)(const char *str1, const char *str2);
 static size_t (*libc_strcspn)(const char *str1, const char *str2);
+static int (*libc_strcoll)(const char *s1, const char *s2);
+static int (*libc_strcoll_l)(const char *s1, const char *s2, locale_t loc);
+static int (*libc___strcoll_l)(const char *s1, const char *s2, locale_t loc);
+static int (*libc_fnmatch)(const char *pattern, const char *string, int flags);
+static char* (*libc_strchrnul)(const char *s, int c);
+static char* (*libc_strpbrk)(const char *s, const char *accept);
+static char* (*libc_strcasestr)(const char *haystack, const char *needle);
+static void* (*libc_memrchr)(const void *s, int c, size_t n);
+static void* (*libc_rawmemchr)(const void *s, int c);
+static char* (*libc_stpcpy)(char *restrict dest, const char *restrict src);
+static char* (*libc_stpncpy)(char *restrict dest, const char *restrict src, size_t n);
+static char* (*libc_stpcpy_chk)(char *dest, const char *src, size_t destlen);
+static char* (*libc_stpncpy_chk)(char *dest, const char *src, size_t n, size_t destlen);
 static wchar_t* (*libc_wmemmove)(wchar_t *dest, const wchar_t *src, size_t n);
 static wchar_t* (*libc_wmempcpy)(wchar_t *restrict dest, const wchar_t *restrict src, size_t n);
 static wchar_t* (*libc_wmemcpy)(wchar_t *restrict dest, const wchar_t *restrict src, size_t n);
@@ -383,6 +397,19 @@ void dw_init_syscall_stubs()
 	libc_strspn = dlsym_check(RTLD_NEXT, "strspn");
 	libc_strcspn = dlsym_check(RTLD_NEXT, "strcspn");
 	libc_strstr = dlsym_check(RTLD_NEXT, "strstr");
+	libc_strcoll = dlsym_check(RTLD_NEXT, "strcoll");
+	libc_strcoll_l = dlsym_check(RTLD_NEXT, "strcoll_l");
+	libc___strcoll_l = dlsym_check(RTLD_NEXT, "__strcoll_l");
+	libc_fnmatch = dlsym_check(RTLD_NEXT, "fnmatch");
+	libc_strchrnul = dlsym_check(RTLD_NEXT, "strchrnul");
+	libc_strpbrk = dlsym_check(RTLD_NEXT, "strpbrk");
+	libc_strcasestr = dlsym_check(RTLD_NEXT, "strcasestr");
+	libc_memrchr = dlsym_check(RTLD_NEXT, "memrchr");
+	libc_rawmemchr = dlsym_check(RTLD_NEXT, "rawmemchr");
+	libc_stpcpy = dlsym_check(RTLD_NEXT, "stpcpy");
+	libc_stpncpy = dlsym_check(RTLD_NEXT, "stpncpy");
+	libc_stpcpy_chk = dlsym_check(RTLD_NEXT, "__stpcpy_chk");
+	libc_stpncpy_chk = dlsym_check(RTLD_NEXT, "__stpncpy_chk");
 	libc_wmemmove = dlsym_check(RTLD_NEXT, "wmemmove");
 	libc_wmempcpy = dlsym_check(RTLD_NEXT, "wmempcpy");
 	libc_wmemcpy = dlsym_check(RTLD_NEXT, "wmemcpy");
@@ -1254,6 +1281,63 @@ size_t strlcat(char *restrict dest, const char *restrict src, size_t size) { sin
 size_t strspn(const char *str1, const char *str2) { sin(); char *ns = dw_unprotect((void *)str1); char *nstr2 = dw_unprotect((void *)str2); dw_check_string(str1, ns); dw_check_string(str2, nstr2); size_t ret = libc_strspn(ns, nstr2); sout(); return ret; }
 size_t strcspn(const char *str1, const char *str2) { sin(); char *ns = dw_unprotect((void *)str1); char *nstr2 = dw_unprotect((void *)str2); dw_check_string(str1, ns); dw_check_string(str2, nstr2); size_t ret = libc_strcspn(ns, nstr2); sout(); return ret; }
 char *strstr(const char *str1, const char *str2) { sin(); char *nstr1 = dw_unprotect((void *)str1); char *nstr2 = dw_unprotect((void *)str2); dw_check_string(str1, nstr1); dw_check_string(str2, nstr2); char *ret = libc_strstr(nstr1, nstr2); sout(); if (ret == NULL) return ret; return (char *) dw_reprotect(ret, str1); }
+/*
+ * Collation and pattern matching read both strings in full. glibc runs its
+ * vector strcmp and strnlen from inside them, so without these wrappers the
+ * vector loads on the caller's pointers were checked against short objects.
+ */
+int strcoll(const char *s1, const char *s2) { sin(); char *ns1 = dw_unprotect((void *)s1); char *ns2 = dw_unprotect((void *)s2); dw_check_string(s1, ns1); dw_check_string(s2, ns2); int ret = libc_strcoll(ns1, ns2); sout(); return ret; }
+int strcoll_l(const char *s1, const char *s2, locale_t loc) { sin(); char *ns1 = dw_unprotect((void *)s1); char *ns2 = dw_unprotect((void *)s2); dw_check_string(s1, ns1); dw_check_string(s2, ns2); int ret = libc_strcoll_l(ns1, ns2, loc); sout(); return ret; }
+/* The glibc-internal name, which libstdc++ (std::collate) calls. */
+int __strcoll_l(const char *s1, const char *s2, locale_t loc) { sin(); char *ns1 = dw_unprotect((void *)s1); char *ns2 = dw_unprotect((void *)s2); dw_check_string(s1, ns1); dw_check_string(s2, ns2); int ret = libc___strcoll_l(ns1, ns2, loc); sout(); return ret; }
+int fnmatch(const char *pattern, const char *string, int flags) { sin(); char *npattern = dw_unprotect((void *)pattern); char *nstring = dw_unprotect((void *)string); dw_check_string(pattern, npattern); dw_check_string(string, nstring); int ret = libc_fnmatch(npattern, nstring, flags); sout(); return ret; }
+
+/* Searches that return a pointer into s give it the taint of s. */
+char *strchrnul(const char *s, int c) { sin(); char *ns = dw_unprotect((void *)s); dw_check_string(s, ns); char *ret = libc_strchrnul(ns, c); sout(); return (char *)dw_reprotect(ret, s); }
+char *strpbrk(const char *s, const char *accept) { sin(); char *ns = dw_unprotect((void *)s); char *naccept = dw_unprotect((void *)accept); dw_check_string(s, ns); dw_check_string(accept, naccept); char *ret = libc_strpbrk(ns, naccept); sout(); return (char *)dw_reprotect(ret, s); }
+char *strcasestr(const char *haystack, const char *needle) { sin(); char *nhaystack = dw_unprotect((void *)haystack); char *nneedle = dw_unprotect((void *)needle); dw_check_string(haystack, nhaystack); dw_check_string(needle, nneedle); char *ret = libc_strcasestr(nhaystack, nneedle); sout(); return (char *)dw_reprotect(ret, haystack); }
+/* index and rindex are the legacy names of strchr and strrchr. */
+char *index(const char *s, int c) { sin(); char *ns = dw_unprotect((void *)s); dw_check_string(s, ns); char *ret = libc_strchr(ns, c); sout(); return (char *)dw_reprotect(ret, s); }
+char *rindex(const char *s, int c) { sin(); char *ns = dw_unprotect((void *)s); dw_check_string(s, ns); char *ret = libc_strrchr(ns, c); sout(); return (char *)dw_reprotect(ret, s); }
+/* memrchr starts at s[n - 1], so its first read is the far end of the range. */
+void *memrchr(const void *s, int c, size_t n) { sin(); if (n != 0) dw_check_access(s, n); void *ret = libc_memrchr(dw_unprotect(s), c, n); sout(); return dw_reprotect(ret, s); }
+
+/*
+ * rawmemchr searches for c with neither a length nor a stop at a NUL (c may
+ * be nonzero), so a protected s is searched only over the bytes left in its
+ * object. When c is not there, the search would go on past the end: report
+ * the first byte past it, then go on as libc would.
+ */
+void *rawmemchr(const void *s, int c)
+{
+	sin();
+	const char *ns = dw_unprotect(s);
+	size_t avail;
+	void *ret;
+
+	if (!dw_object_avail(s, &avail)) {
+		ret = libc_rawmemchr(ns, c);
+	} else {
+		ret = libc_memchr(ns, c, avail);
+		if (ret == NULL) {
+			dw_check_access(s, avail + 1);
+			ret = libc_rawmemchr(ns + avail, c);
+		}
+	}
+	sout();
+	return dw_reprotect(ret, s);
+}
+
+/*
+ * stpcpy and stpncpy return the end of the copy in dest, which keeps the
+ * taint of dest. dest is checked for the bytes written. The fortified
+ * variants still call glibc's, which enforce destlen.
+ */
+char *stpcpy(char *restrict dest, const char *restrict src) { sin(); char *nsrc = dw_unprotect((void *)src); size_t len = dw_check_string(src, nsrc); dw_check_access(dest, len + 1); char *ret = libc_stpcpy(dw_unprotect(dest), nsrc); sout(); return (char *)dw_reprotect(ret, dest); }
+char *__stpcpy_chk(char *dest, const char *src, size_t destlen) { sin(); char *nsrc = dw_unprotect((void *)src); size_t len = dw_check_string(src, nsrc); dw_check_access(dest, len + 1); char *ret = libc_stpcpy_chk(dw_unprotect(dest), nsrc, destlen); sout(); return (char *)dw_reprotect(ret, dest); }
+char *stpncpy(char *restrict dest, const char *restrict src, size_t n) { sin(); char *nsrc = dw_unprotect((void *)src); dw_checked_strnlen(src, nsrc, n); dw_check_access(dest, n); char *ret = libc_stpncpy(dw_unprotect(dest), nsrc, n); sout(); return (char *)dw_reprotect(ret, dest); }
+char *__stpncpy_chk(char *dest, const char *src, size_t n, size_t destlen) { sin(); char *nsrc = dw_unprotect((void *)src); dw_checked_strnlen(src, nsrc, n); dw_check_access(dest, n); char *ret = libc_stpncpy_chk(dw_unprotect(dest), nsrc, n, destlen); sout(); return (char *)dw_reprotect(ret, dest); }
+
 wchar_t *wmemmove(wchar_t *dest, const wchar_t *src, size_t n) { sin(); dw_check_access(dest, n * sizeof(wchar_t)); dw_check_access(src, n * sizeof(wchar_t)); libc_wmemmove((wchar_t *)dw_unprotect(dest), (wchar_t *)dw_unprotect(src), n); sout(); return dest; }
 wchar_t *wmempcpy(wchar_t *restrict dest, const wchar_t *restrict src, size_t n) { sin(); dw_check_access(dest, n * sizeof(wchar_t)); dw_check_access(src, n * sizeof(wchar_t)); wchar_t *ret = libc_wmempcpy((wchar_t *) dw_unprotect(dest), (wchar_t *) dw_unprotect(src), n); sout(); return (wchar_t *) dw_reprotect(ret, dest); }
 wchar_t *wcscpy(wchar_t *restrict dest, const wchar_t *restrict src) { sin(); wchar_t *ndest = (wchar_t *) dw_unprotect((void *) dest); wchar_t *nsrc = (wchar_t *) dw_unprotect((void *) src); size_t bytes = sat_mul(sat_add(libc_wcslen(nsrc), 1), sizeof(wchar_t)); dw_check_access(dest, bytes); dw_check_access(src, bytes); wchar_t *ret = libc_wcscpy(ndest, nsrc); sout(); return (wchar_t *) dw_reprotect(ret, dest); }

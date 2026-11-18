@@ -41,12 +41,31 @@
  *                      report before the scan can reach the page
  *                      (exits 77 when the layout cannot be arranged)
  *
+ * Collation, matching, search and stpcpy wrappers (glibc otherwise runs its
+ * vector string code on the caller's pointers from inside these):
+ *   more-fit           strcoll, strcoll_l, __strcoll_l, fnmatch, strchrnul,
+ *                      strpbrk, strcasestr, index, rindex, memrchr, rawmemchr,
+ *                      stpcpy, stpncpy, __stpcpy_chk and __stpncpy_chk on
+ *                      exactly sized protected strings: must NOT report,
+ *                      results match, returned pointers keep the taint
+ *   more-untagged      the same calls on unprotected strings: same results
+ *   strcoll-oob        strcoll of an object with no NUL: must report the
+ *                      first byte past it
+ *   fnmatch-oob        fnmatch of an object with no NUL: same
+ *   rawmemchr-oob      rawmemchr for a byte missing from the object: same
+ *   memrchr-oob        memrchr with n one byte past the object: same
+ *   stpcpy-oob         stpcpy into a destination one byte too small: same
+ *   stpcpy-chk         __stpcpy_chk past destlen: glibc must still abort
+ *   stpncpy-chk        __stpncpy_chk with n past destlen: same
+ *
  * The -fit modes also assert that the wrapper returns the original (still
  * protected) destination pointer and that the copy really happened. Build
  * with -fno-builtin so the calls reach libc (and thus the wrappers) instead
  * of being expanded inline by the compiler.
  */
 #define _GNU_SOURCE
+#include <fnmatch.h>
+#include <locale.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -59,6 +78,9 @@
 /* Called directly so the test does not depend on _FORTIFY_SOURCE. */
 extern char *__strncpy_chk(char *dest, const char *src, size_t n, size_t destlen);
 extern char *__strncat_chk(char *dest, const char *src, size_t n, size_t destlen);
+extern char *__stpcpy_chk(char *dest, const char *src, size_t destlen);
+extern char *__stpncpy_chk(char *dest, const char *src, size_t n, size_t destlen);
+extern int __strcoll_l(const char *s1, const char *s2, locale_t loc);
 
 /* Clears the object-id tag of a protected pointer (DW_ADDR_MASK, src/dw-protect.h). */
 #define ADDR_MASK ((uintptr_t)0x00007fffffffffffULL)
@@ -376,11 +398,133 @@ static int test_guard_page(void)
 	return 77;
 }
 
+static int sign(int v)
+{
+	return (v > 0) - (v < 0);
+}
+
+/*
+ * s holds "abc", dot ".", dotdot ".." and d has room for 4 bytes, each with
+ * nothing to spare when they are protected. Returned pointers are compared
+ * with pointers derived from the arguments, so a lost or wrong taint fails.
+ * "." against ".." is the comparison where ls failed: collation finds them
+ * equal and glibc breaks the tie with its internal strcmp.
+ */
+static int run_more(char *s, char *dot, char *dotdot, char *d)
+{
+	locale_t c_loc = newlocale(LC_ALL_MASK, "C", (locale_t)0);
+
+	if (c_loc == (locale_t)0)
+		return 2;
+	if (sign(strcoll(dot, dotdot)) != sign(strcoll(".", "..")))
+		return 10;
+	if (sign(strcoll_l(dot, dotdot, c_loc)) >= 0 || sign(__strcoll_l(s, dot, c_loc)) <= 0)
+		return 11;
+	if (fnmatch("a*", s, 0) != 0 || fnmatch(s, "abc", 0) != 0 ||
+	    fnmatch("x*", s, 0) != FNM_NOMATCH)
+		return 12;
+	if (strchrnul(s, 'c') != s + 2 || strchrnul(s, 'z') != s + 3)
+		return 13;
+	if (strpbrk(s, "cb") != s + 1 || strpbrk(s, "xyz") != NULL)
+		return 14;
+	if (strcasestr(s, "BC") != s + 1 || strcasestr(s, "x") != NULL)
+		return 15;
+	if (index(s, 'b') != s + 1 || rindex(s, 'a') != s)
+		return 16;
+	if (memrchr(s, 'a', 3) != s || memrchr(s + 4, 'a', 0) != NULL)
+		return 17;
+	if (rawmemchr(s, 'c') != s + 2 || rawmemchr(s, '\0') != s + 3)
+		return 18;
+	if (stpcpy(d, s) != d + 3 || strcmp(d, "abc") != 0)
+		return 19;
+	memset(d, 'x', 4);
+	if (stpncpy(d, s, 4) != d + 3 || memcmp(d, "abc", 4) != 0)
+		return 20;
+	memset(d, 'x', 4);
+	if (__stpcpy_chk(d, s, 4) != d + 3 || strcmp(d, "abc") != 0)
+		return 21;
+	memset(d, 'x', 4);
+	if (__stpncpy_chk(d, s, 4, 4) != d + 3 || memcmp(d, "abc", 4) != 0)
+		return 22;
+
+	freelocale(c_loc);
+	return 0;
+}
+
+static int test_more(int tagged)
+{
+	setlocale(LC_ALL, "");
+	if (!tagged) {
+		char s[] = "abc", dot[] = ".", dotdot[] = "..", d[4];
+		return run_more(s, dot, dotdot, d);
+	}
+
+	char *s = malloc(4), *dot = malloc(2), *dotdot = malloc(3), *d = malloc(4);
+	if (s == NULL || dot == NULL || dotdot == NULL || d == NULL)
+		return 2;
+	memcpy(s, "abc", 4);
+	memcpy(dot, ".", 2);
+	memcpy(dotdot, "..", 3);
+	return run_more(s, dot, dotdot, d);
+}
+
+/* A protected 4-byte object holding "ABCD" with no NUL. */
+static char *unterminated4(void)
+{
+	char *p = malloc(4);
+
+	if (p != NULL)
+		memcpy(p, "ABCD", 4);
+	return p;
+}
+
+static int test_more_oob(const char *mode)
+{
+	char *p = unterminated4();
+
+	if (p == NULL)
+		return 2;
+	if (strcmp(mode, "strcoll-oob") == 0)
+		sink = (size_t)strcoll(p, "ABCDE");
+	else if (strcmp(mode, "fnmatch-oob") == 0)
+		sink = (size_t)fnmatch("*", p, 0);
+	else if (strcmp(mode, "rawmemchr-oob") == 0)
+		sink = (size_t)rawmemchr(p, '\0');
+	else if (strcmp(mode, "memrchr-oob") == 0) {
+		volatile size_t n = 5;	/* one past the object, hidden from the compiler */
+		sink = (size_t)memrchr(p, 'A', n);
+	} else if (strcmp(mode, "stpcpy-oob") == 0) {
+		char *d = malloc(3);		/* "abc" needs 4 */
+		if (d == NULL)
+			return 2;
+		sink = (size_t)stpcpy(d, "abc");
+	} else {
+		char d[4];			/* unprotected: only glibc checks */
+		if (strcmp(mode, "stpcpy-chk") == 0)
+			sink = (size_t)__stpcpy_chk(d, "abcdef", sizeof(d));
+		else
+			sink = (size_t)__stpncpy_chk(d, "abcdef", 6, sizeof(d));
+	}
+	return 0;
+}
+
 int main(int argc, char **argv)
 {
 	if (argc != 2) {
 		fprintf(stderr, "usage: %s <mode> (see the header comment)\n", argv[0]);
 		return 2;
+	}
+	if (strcmp(argv[1], "more-fit") == 0)
+		return test_more(1);
+	if (strcmp(argv[1], "more-untagged") == 0)
+		return test_more(0);
+	if (strstr(argv[1], "-oob") != NULL || strcmp(argv[1], "stpcpy-chk") == 0 ||
+	    strcmp(argv[1], "stpncpy-chk") == 0) {
+		const char *more[] = { "strcoll-oob", "fnmatch-oob", "rawmemchr-oob",
+				       "memrchr-oob", "stpcpy-oob", "stpcpy-chk", "stpncpy-chk" };
+		for (size_t i = 0; i < sizeof(more) / sizeof(more[0]); i++)
+			if (strcmp(argv[1], more[i]) == 0)
+				return test_more_oob(argv[1]);
 	}
 	if (strcmp(argv[1], "string-fit") == 0)
 		return test_string_fit();
