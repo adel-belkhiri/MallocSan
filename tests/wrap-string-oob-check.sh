@@ -10,6 +10,12 @@
 #   2. strncat-oob / wcscpy-oob: a destination one byte / one wchar_t too
 #      small must still be reported (the wrappers check the API-level range,
 #      they do not suppress genuine overflows).
+#   3. strn-unterminated: the n-limited wrappers (strncmp, strncasecmp,
+#      strncpy, __strncpy_chk, __strncat_chk) must accept a source with no
+#      NUL within n bytes that ends right before an inaccessible page, without
+#      scanning past n and faulting.
+#   4. strncpy-oob: a source read past its protected object must still be
+#      reported once the scan is limited to n bytes.
 #
 # Usage (from the repo root):
 #   tests/wrap-string-oob-check.sh
@@ -72,5 +78,7 @@ run_case strncat-fit no
 run_case strncat-oob yes
 run_case wcscpy-fit  no
 run_case wcscpy-oob  yes
+run_case strn-unterminated no
+run_case strncpy-oob       yes
 
 exit $fail

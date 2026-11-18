@@ -284,8 +284,11 @@ void dw_init_syscall_stubs()
 {
 	/*
 	 * Use glibc's optimized (SIMD) strlen for the per-wrapper length and
-	 * bounds computations; it is always called on the untainted copy, so it
-	 * never faults. Fall back to our byte-at-a-time dw_strlen only if the
+	 * bounds computations. It is always called on the untainted copy, so it
+	 * does not take the tainted-pointer fault, but it still faults if the
+	 * scan reaches unmapped memory before a NUL; wrappers whose routine reads
+	 * at most n bytes must therefore use libc_strnlen instead (see
+	 * dw_strn_read_size). Fall back to our byte-at-a-time dw_strlen only if the
 	 * symbol cannot be resolved, since nearly every string wrapper depends on
 	 * libc_strlen.
 	 */
@@ -815,8 +818,21 @@ char *strchr(const char *s, int c) { sin(); char *ns = dw_unprotect((void *)s); 
 char *strrchr(const char *s, int c) { sin(); char *ns = dw_unprotect((void *)s); dw_check_access((void *)s, libc_strlen(ns) + 1); char *ret = libc_strrchr(ns, c); sout(); if(ret == NULL) return ret; return (char *)dw_reprotect(ret, s); }
 int strcmp(const char *s1, const char *s2) { sin(); char *ns1 = dw_unprotect((void *)s1); dw_check_access((void *)s1, libc_strlen(ns1) + 1); char *ns2 = dw_unprotect((void *)s2); dw_check_access((void *)s2, libc_strlen(ns2) + 1); int ret = libc_strcmp(ns1, ns2); sout(); return ret; }
 int strcasecmp(const char *s1, const char *s2) { sin(); char *ns1 = dw_unprotect((void *)s1); dw_check_access((void *)s1, libc_strlen(ns1) + 1); char *ns2 = dw_unprotect((void *)s2); dw_check_access((void *)s2, libc_strlen(ns2) + 1); int ret = libc_strcasecmp(ns1, ns2); sout(); return ret; }
-int strncmp(const char *s1, const char *s2, size_t n) { sin(); char *ns1 = dw_unprotect((void *)s1); dw_check_access((void *)s1, MIN(n, libc_strlen(ns1) + 1)); char *ns2 = dw_unprotect((void *)s2); dw_check_access((void *)s2, MIN(n, libc_strlen(ns2) + 1)); int ret = libc_strncmp(ns1, ns2, n); sout(); return ret; }
-int strncasecmp(const char *s1, const char *s2, size_t n) { sin(); char *ns1 = dw_unprotect((void *)s1); dw_check_access((void *)s1, MIN(n, libc_strlen(ns1) + 1)); char *ns2 = dw_unprotect((void *)s2); dw_check_access((void *)s2, MIN(n, libc_strlen(ns2) + 1)); int ret = libc_strncasecmp(ns1, ns2, n); sout(); return ret; }
+/*
+ * Number of bytes a routine limited to n bytes reads from the untainted string
+ * ns: up to and including the NUL, but never more than n. The scan stops at n,
+ * so it never reads past what the routine itself may read: a buffer that is
+ * legally unterminated within n bytes is not over-read, and a long string costs
+ * O(n) rather than O(strlen). Equal to MIN(n, strlen(ns) + 1).
+ */
+static inline size_t dw_strn_read_size(const char *ns, size_t n)
+{
+	size_t len = libc_strnlen(ns, n);
+	return len < n ? len + 1 : n;
+}
+
+int strncmp(const char *s1, const char *s2, size_t n) { sin(); char *ns1 = dw_unprotect((void *)s1); dw_check_access((void *)s1, dw_strn_read_size(ns1, n)); char *ns2 = dw_unprotect((void *)s2); dw_check_access((void *)s2, dw_strn_read_size(ns2, n)); int ret = libc_strncmp(ns1, ns2, n); sout(); return ret; }
+int strncasecmp(const char *s1, const char *s2, size_t n) { sin(); char *ns1 = dw_unprotect((void *)s1); dw_check_access((void *)s1, dw_strn_read_size(ns1, n)); char *ns2 = dw_unprotect((void *)s2); dw_check_access((void *)s2, dw_strn_read_size(ns2, n)); int ret = libc_strncasecmp(ns1, ns2, n); sout(); return ret; }
 int fputs(const char *restrict s, FILE *restrict stream) { sin(); char *ns = dw_unprotect((void *)s); dw_check_access((void *)s, libc_strlen(ns) + 1); int ret = libc_fputs(ns, stream); sout(); return ret; }
 int puts(const char *s) { sin(); char *ns = dw_unprotect((void *)s); dw_check_access((void *)s, libc_strlen(ns) + 1); int ret = libc_puts(ns); sout(); return ret; }
 
@@ -1156,9 +1172,9 @@ char *__strcpy_chk(char *dest, const char *src, size_t destlen) { sin(); size_t 
 char *strcat(char *restrict dest, const char *src) { sin(); char *ndest = dw_unprotect((void *)dest); char *nsrc = dw_unprotect((void *)src); size_t dst_len = libc_strlen(ndest); size_t src_len = libc_strlen(nsrc); dw_check_access(dest, dst_len + src_len + 1); dw_check_access(src, src_len + 1); libc_strcat(ndest, nsrc); sout(); return dest;}
 char *__strcat_chk(char *dest, const char *src, size_t destlen) { sin(); size_t srclen = libc_strlen(dw_unprotect(src)) + 1; dw_check_access(dest, destlen); dw_check_access(src, srclen); char *ret = libc_strcat_chk(dw_unprotect(dest), dw_unprotect(src), destlen); sout(); return dw_reprotect(ret, dest); }
 char *strncat(char *restrict dest, const char *restrict src, size_t n) { sin(); char *ndest = dw_unprotect((void *)dest); char *nsrc = dw_unprotect((void *)src); size_t dst_len = libc_strlen(ndest); size_t copy_len = libc_strnlen(nsrc, n); size_t src_bytes = copy_len < n ? copy_len + 1 : copy_len; dw_check_access(dest, sat_add(sat_add(dst_len, copy_len), 1)); dw_check_access(src, src_bytes); char *ret = libc_strncat(ndest, nsrc, n); sout(); return (char *) dw_reprotect(ret, dest); }
-char *__strncat_chk(char *dest, const char *src, size_t n, size_t destlen) { sin(); size_t srclen = libc_strlen(dw_unprotect(src)) + 1; dw_check_access(dest, destlen); dw_check_access(src, srclen < n ? srclen : n); char *ret = libc_strncat_chk(dw_unprotect(dest), dw_unprotect(src), n, destlen); sout(); return dw_reprotect(ret, dest); }
-char *strncpy(char *restrict dest, const char *restrict src, size_t n) { sin(); char *nsrc = dw_unprotect((void *)src); size_t len = libc_strlen(nsrc) + 1; dw_check_access(dest, n); dw_check_access(src, len < n ? len : n); libc_strncpy(dw_unprotect(dest), nsrc, n); sout(); return dest; }
-char *__strncpy_chk(char *dest, const char *src, size_t n, size_t destlen) { sin(); size_t srclen = libc_strlen(dw_unprotect(src)) + 1; dw_check_access(dest, destlen); dw_check_access(src, srclen < n ? srclen : n); char *ret = libc_strncpy_chk(dw_unprotect(dest), dw_unprotect(src), n, destlen);sout(); return dw_reprotect(ret, dest); }
+char *__strncat_chk(char *dest, const char *src, size_t n, size_t destlen) { sin(); size_t src_bytes = dw_strn_read_size(dw_unprotect(src), n); dw_check_access(dest, destlen); dw_check_access(src, src_bytes); char *ret = libc_strncat_chk(dw_unprotect(dest), dw_unprotect(src), n, destlen); sout(); return dw_reprotect(ret, dest); }
+char *strncpy(char *restrict dest, const char *restrict src, size_t n) { sin(); char *nsrc = dw_unprotect((void *)src); size_t src_bytes = dw_strn_read_size(nsrc, n); dw_check_access(dest, n); dw_check_access(src, src_bytes); libc_strncpy(dw_unprotect(dest), nsrc, n); sout(); return dest; }
+char *__strncpy_chk(char *dest, const char *src, size_t n, size_t destlen) { sin(); size_t src_bytes = dw_strn_read_size(dw_unprotect(src), n); dw_check_access(dest, destlen); dw_check_access(src, src_bytes); char *ret = libc_strncpy_chk(dw_unprotect(dest), dw_unprotect(src), n, destlen);sout(); return dw_reprotect(ret, dest); }
 size_t strnlen(const char *s, size_t maxlen) { sin(); char *ns = (char *) dw_unprotect((void *) s); size_t len = libc_strnlen(ns, maxlen); dw_check_access((void *) s, len < maxlen ? len + 1 : len); sout(); return len; }
 size_t strlcpy(char *restrict dest, const char *restrict src, size_t size) { sin(); char *ndest = dw_unprotect((void *)dest); char *nsrc = dw_unprotect((void *)src); size_t src_len = libc_strlen(nsrc); dw_check_access(dest, size); dw_check_access(src, src_len + 1); size_t to_copy = 0; if (size != 0) { to_copy = src_len >= size ? size - 1 : src_len; if (to_copy > 0) libc_memcpy(ndest, nsrc, to_copy); ndest[to_copy] = '\0'; } sout(); return src_len; }
 size_t strlcat(char *restrict dest, const char *restrict src, size_t size) { sin(); char *ndest = dw_unprotect((void *)dest); char *nsrc = dw_unprotect((void *)src); size_t src_len = libc_strlen(nsrc); dw_check_access(dest, size); dw_check_access(src, src_len + 1); char *d = ndest; const char *s = nsrc; size_t n = size; size_t dlen; while (n != 0 && *d != '\0') { d++; n--; } dlen = (size_t)(d - ndest); n = size - dlen; if (n == 0) { sout(); return dlen + src_len; } while (*s != '\0') { if (n != 1) { *d++ = *s; n--; } s++; } *d = '\0'; sout(); return dlen + src_len; }
