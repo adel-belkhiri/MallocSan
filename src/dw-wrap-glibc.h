@@ -4,8 +4,19 @@
 #include <pthread.h>
 #include <signal.h>
 #include <stdbool.h>
+#include <stddef.h>
+
+#include "attributes.h"
 
 size_t dw_strlen(const char *s);
+
+/*
+ * Allocate as malloc() called from caller would: the object is protected (or
+ * guarded) under the same policy, with caller as its allocation site. For
+ * wrappers that allocate on behalf of the application, such as strdup. Call
+ * it outside dw_sin()/dw_sout(), where protection is switched off.
+ */
+DW_INTERNAL void *dw_malloc_caller(size_t size, void *caller);
 
 /*
  * Each library function wrapper will check the pointers received as argument,

@@ -1244,6 +1244,11 @@ static void *malloc2(size_t size, void *caller)
 	return ret;
 }
 
+DW_INTERNAL void *dw_malloc_caller(size_t size, void *caller)
+{
+	return malloc2(size, caller);
+}
+
 /*
  * Normal malloc, note the caller and call the common malloc.
  */

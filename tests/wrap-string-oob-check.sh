@@ -26,6 +26,9 @@
 #      clean with tainted return pointers, unprotected ones pass through, a
 #      missing NUL or byte is reported as a 1-byte overflow, and the
 #      fortified stpcpy variants still enforce destlen.
+#   7. strdup/strndup: copies are distinct protected objects allocated with
+#      the caller of strdup as site, sources are checked like strings, and
+#      a write past a copy is reported.
 #
 # A "yes" case passes when the log contains the given pattern (by default
 # the out-of-bounds marker); the program may abort or go on after it,
@@ -126,5 +129,11 @@ run_case memrchr-oob       yes "$BY_ONE"
 run_case stpcpy-oob        yes "$BY_ONE"
 run_case stpcpy-chk        yes "buffer overflow detected"
 run_case stpncpy-chk       yes "buffer overflow detected"
+run_case dup-fit           no
+run_case dup-untagged      no
+run_case strdup-oob        yes "$BY_ONE"
+run_case strndup-oob       yes "$BY_ONE"
+run_case dup-copy-oob      yes "$BY_ONE"
+run_case dup-copy-oob      yes "site   = (dup_copy_overflow+"
 
 exit $fail

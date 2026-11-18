@@ -1338,6 +1338,49 @@ char *__stpcpy_chk(char *dest, const char *src, size_t destlen) { sin(); char *n
 char *stpncpy(char *restrict dest, const char *restrict src, size_t n) { sin(); char *nsrc = dw_unprotect((void *)src); dw_checked_strnlen(src, nsrc, n); dw_check_access(dest, n); char *ret = libc_stpncpy(dw_unprotect(dest), nsrc, n); sout(); return (char *)dw_reprotect(ret, dest); }
 char *__stpncpy_chk(char *dest, const char *src, size_t n, size_t destlen) { sin(); char *nsrc = dw_unprotect((void *)src); dw_checked_strnlen(src, nsrc, n); dw_check_access(dest, n); char *ret = libc_stpncpy_chk(dw_unprotect(dest), nsrc, n, destlen); sout(); return (char *)dw_reprotect(ret, dest); }
 
+/*
+ * strdup and strndup allocate the copy as the caller's malloc() would, so it
+ * is protected under the same policy, with the caller of strdup as its
+ * allocation site. glibc's own strdup calls malloc from inside libc, which the
+ * policy treats as a library allocation and leaves unprotected. The source is
+ * checked inside sin()/sout(); the copy is allocated after sout(), where
+ * protection is back on.
+ */
+static char *dw_dup_string(const char *ns, size_t len, void *caller)
+{
+	char *copy = dw_malloc_caller(len + 1, caller);
+
+	if (copy == NULL)
+		return NULL;
+
+	char *ncopy = dw_unprotect(copy);
+	libc_memcpy(ncopy, ns, len);
+	ncopy[len] = '\0';
+	return copy;
+}
+
+char *strdup(const char *s)
+{
+	void *caller = __builtin_return_address(0);
+
+	sin();
+	const char *ns = dw_unprotect(s);
+	size_t len = dw_check_string(s, ns);
+	sout();
+	return dw_dup_string(ns, len, caller);
+}
+
+char *strndup(const char *s, size_t n)
+{
+	void *caller = __builtin_return_address(0);
+
+	sin();
+	const char *ns = dw_unprotect(s);
+	size_t len = dw_checked_strnlen(s, ns, n);
+	sout();
+	return dw_dup_string(ns, len, caller);
+}
+
 wchar_t *wmemmove(wchar_t *dest, const wchar_t *src, size_t n) { sin(); dw_check_access(dest, n * sizeof(wchar_t)); dw_check_access(src, n * sizeof(wchar_t)); libc_wmemmove((wchar_t *)dw_unprotect(dest), (wchar_t *)dw_unprotect(src), n); sout(); return dest; }
 wchar_t *wmempcpy(wchar_t *restrict dest, const wchar_t *restrict src, size_t n) { sin(); dw_check_access(dest, n * sizeof(wchar_t)); dw_check_access(src, n * sizeof(wchar_t)); wchar_t *ret = libc_wmempcpy((wchar_t *) dw_unprotect(dest), (wchar_t *) dw_unprotect(src), n); sout(); return (wchar_t *) dw_reprotect(ret, dest); }
 wchar_t *wcscpy(wchar_t *restrict dest, const wchar_t *restrict src) { sin(); wchar_t *ndest = (wchar_t *) dw_unprotect((void *) dest); wchar_t *nsrc = (wchar_t *) dw_unprotect((void *) src); size_t bytes = sat_mul(sat_add(libc_wcslen(nsrc), 1), sizeof(wchar_t)); dw_check_access(dest, bytes); dw_check_access(src, bytes); wchar_t *ret = libc_wcscpy(ndest, nsrc); sout(); return (wchar_t *) dw_reprotect(ret, dest); }

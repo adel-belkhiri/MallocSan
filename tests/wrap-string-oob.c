@@ -58,6 +58,19 @@
  *   stpcpy-chk         __stpcpy_chk past destlen: glibc must still abort
  *   stpncpy-chk        __stpncpy_chk with n past destlen: same
  *
+ * Duplication wrappers (the copy is allocated like the caller's malloc):
+ *   dup-fit            strdup and strndup of exactly sized protected
+ *                      strings, including an unterminated source that
+ *                      strndup is limited to: must NOT report; each copy is
+ *                      a distinct protected object with the right contents
+ *   dup-untagged       the same from unprotected strings: copies are
+ *                      protected
+ *   strdup-oob         strdup of an object with no NUL: must report the
+ *                      first byte past it
+ *   strndup-oob        strndup past the end of an unterminated object: same
+ *   dup-copy-oob       a write one byte past a strdup copy: must report it,
+ *                      with the caller of strdup as allocation site
+ *
  * The -fit modes also assert that the wrapper returns the original (still
  * protected) destination pointer and that the copy really happened. Build
  * with -fno-builtin so the calls reach libc (and thus the wrappers) instead
@@ -508,12 +521,93 @@ static int test_more_oob(const char *mode)
 	return 0;
 }
 
+static uintptr_t tag_of(const void *p)
+{
+	return (uintptr_t)p & ~ADDR_MASK;
+}
+
+/* A protected copy with the expected contents, distinct from its source. */
+static int check_copy(const char *copy, const char *src, const char *expect)
+{
+	if (copy == NULL)
+		return 2;
+	if (tag_of(copy) == 0 || tag_of(copy) == tag_of(src))
+		return 3;
+	if (strcmp(copy, expect) != 0)
+		return 4;
+	free((void *)copy);
+	return 0;
+}
+
+static int test_dup(int tagged)
+{
+	char stack_s[] = "abc";
+	char *s = stack_s;
+	char *p = unterminated4();
+	int rc;
+
+	if (p == NULL)
+		return 2;
+	if (tagged) {
+		s = malloc(4);
+		if (s == NULL)
+			return 2;
+		memcpy(s, "abc", 4);
+	}
+
+	if ((rc = check_copy(strdup(s), s, "abc")) != 0)
+		return 10 + rc;
+	if ((rc = check_copy(strndup(s, 2), s, "ab")) != 0)
+		return 20 + rc;
+	if ((rc = check_copy(strndup(s, 100), s, "abc")) != 0)
+		return 30 + rc;
+	if ((rc = check_copy(strndup(s, 0), s, "")) != 0)
+		return 40 + rc;
+	/* strndup reads at most n bytes: an unterminated 4-byte source is fine. */
+	if ((rc = check_copy(strndup(p, 4), p, "ABCD")) != 0)
+		return 50 + rc;
+	return 0;
+}
+
+/* Not inlined, so that the report names it as the allocation site. */
+__attribute__((noinline)) char *dup_copy_overflow(void)
+{
+	char *copy = strdup("abc");		/* 4 bytes */
+	volatile size_t past = 4;
+
+	if (copy != NULL)
+		copy[past] = 'x';
+	return copy;
+}
+
+static int test_dup_oob(const char *mode)
+{
+	char *p = unterminated4();
+
+	if (p == NULL)
+		return 2;
+	if (strcmp(mode, "strdup-oob") == 0)
+		sink = (size_t)strdup(p);
+	else if (strcmp(mode, "strndup-oob") == 0)
+		sink = (size_t)strndup(p, 8);
+	else
+		sink = (size_t)dup_copy_overflow();
+	return 0;
+}
+
 int main(int argc, char **argv)
 {
 	if (argc != 2) {
 		fprintf(stderr, "usage: %s <mode> (see the header comment)\n", argv[0]);
 		return 2;
 	}
+	if (strcmp(argv[1], "dup-fit") == 0)
+		return test_dup(1);
+	if (strcmp(argv[1], "dup-untagged") == 0)
+		return test_dup(0);
+	if (strcmp(argv[1], "strdup-oob") == 0 || strcmp(argv[1], "strndup-oob") == 0 ||
+	    strcmp(argv[1], "dup-copy-oob") == 0)
+		return test_dup_oob(argv[1]);
 	if (strcmp(argv[1], "more-fit") == 0)
 		return test_more(1);
 	if (strcmp(argv[1], "more-untagged") == 0)
