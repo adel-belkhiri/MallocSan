@@ -1,0 +1,129 @@
+{
+  "steps": 10,
+  "repeats": 3,
+  "velocity_sha256": "5aad488b587ace7edd6d17fc2dd4e4bb347382063c73b5982c1366df91c194f7",
+  "profiles": {
+    "baseline": {
+      "sites": 52,
+      "strategies": {
+        "0": 0,
+        "1": 52,
+        "2": 0,
+        "3": 0
+      },
+      "hits": 101041970,
+      "padding_reservations": 2,
+      "padding_reserved_bytes": 21,
+      "patch_algorithms": {
+        "fit": 55,
+        "nop-jump-alias": 2,
+        "punning": 5
+      }
+    },
+    "shared": {
+      "sites": 52,
+      "strategies": {
+        "0": 0,
+        "1": 52,
+        "2": 0,
+        "3": 0
+      },
+      "hits": 101041970,
+      "padding_reservations": 2,
+      "padding_reserved_bytes": 10,
+      "patch_algorithms": {
+        "fit": 55,
+        "nop-jump-alias": 2,
+        "punning": 5
+      }
+    },
+    "registered": {
+      "sites": 53,
+      "strategies": {
+        "0": 0,
+        "1": 53,
+        "2": 0,
+        "3": 0
+      },
+      "hits": 114041970,
+      "prepared_hits": 13000000,
+      "padding_reservations": 2,
+      "padding_reserved_bytes": 10,
+      "patch_algorithms": {
+        "fit": 56,
+        "nop-jump-alias": 2,
+        "punning": 4
+      }
+    }
+  },
+  "timings": {
+    "native": {
+      "median": 1.3171913749538362,
+      "seconds": [
+        1.3218220178969204,
+        1.3001928940648213,
+        1.3171913749538362
+      ]
+    },
+    "prepared-native": {
+      "median": 1.3338076379150152,
+      "seconds": [
+        1.3542910279938951,
+        1.303567809984088,
+        1.3338076379150152
+      ]
+    },
+    "baseline": {
+      "median": 28.757744591101073,
+      "seconds": [
+        29.518039514077827,
+        28.757744591101073,
+        28.35789974499494
+      ]
+    },
+    "shared": {
+      "median": 28.964558357954957,
+      "seconds": [
+        28.964558357954957,
+        29.254181098076515,
+        28.365079161012545
+      ]
+    },
+    "registered": {
+      "median": 30.265335697913542,
+      "seconds": [
+        28.23481562791858,
+        30.265335697913542,
+        30.4504772919463
+      ]
+    }
+  },
+  "prepared_address": "0x27ad",
+  "inputs": {
+    "lbm": {
+      "path": "/home/big_data/cpu2017/benchspec/CPU/519.lbm_r/run/run_base_refrate_mytest-m64.0000/lbm_r_base.mytest-m64",
+      "sha256": "84aa5f39fa8d867f65173000c6f7ad3d550fa5c8e04abb0250d86b111eceadcf"
+    },
+    "obstacles": {
+      "path": "/home/big_data/cpu2017/benchspec/CPU/519.lbm_r/run/run_base_refrate_mytest-m64.0000/100_100_130_ldc.of",
+      "sha256": "4710a21d20a05a1c998de19470cbc2fdd4f5863e101967ff1a3d04784a107f91"
+    },
+    "mallocsan": {
+      "path": "/tmp/mallocsan-prepared-build/src/.libs/libmallocsan.so",
+      "sha256": "f9a706eacb70ee00a69a6e2b2c559c0fe3a4e7760eb9bde26c6c7cc5fb93f158"
+    },
+    "baseline_libpatch": {
+      "path": "/tmp/mallocsan-lbm-baseline-build/src/lib/libpatch.so",
+      "sha256": "63160633367fec16fdf163a6724530973b1407c887f22ed3d4d31f88d11d9464"
+    },
+    "shared_libpatch": {
+      "path": "/tmp/mallocsan-slots-build/src/lib/libpatch.so",
+      "sha256": "5f98e0e08fc3dbdc5015e6301f41902eed461cee9b374c2966e09fe9c7a838f2"
+    }
+  },
+  "source_revisions": {
+    "mallocsan": "6a63642",
+    "baseline_libpatch": "6f8c5c73995d911922a3c0e10acee57e89f70d90",
+    "shared_libpatch": "b8ac1b0246dc2ccf183f6ddef75932e8d31e068c"
+  }
+}

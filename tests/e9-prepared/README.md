@@ -3,7 +3,8 @@
 The E9 plugin replaces selected three-byte scalar MOV/ADD instructions with
 jumps to generated fragments. Each fragment contains the same operation using
 a seven-byte encoding with a zero disp32, followed by a jump to the original
-continuation. E9 inserts no bounds-checking call.
+continuation. It can also copy an already wide disp32 MOV/ADD unchanged, allowing
+registration to be tested on sites that already support direct jumps. E9 inserts no bounds-checking call.
 
 MallocSan reads the matching manifest from `DW_PREPARED_CODE`, adjusts the
 addresses for the main executable's ASLR load bias, and registers the fragment
@@ -83,8 +84,9 @@ alternates the order of three timed runs with the same MallocSan build.
 ## Current limits
 
 - The plugin supports a restricted legacy encoding of scalar MOV and ADD with
-  one REX prefix, no SIB, displacement or immediate. Unsupported sites do not
-  match. The manifest adapter accepts up to 64 generated functions.
+  one REX prefix, no SIB or immediate. Short instructions must have no
+  displacement. Already wide instructions must have a disp32. Unsupported
+  sites do not match. The manifest adapter accepts up to 64 generated functions.
 - Generated registration requires libpatch's WXE option disabled, as in the
   current MallocSan runtime. Separate writable/executable aliases are rejected.
 - Registration supplies function boundaries, with no unwind or original-PC
@@ -94,3 +96,47 @@ alternates the order of three timed runs with the same MallocSan build.
 - The allocation caller filter uses the main executable's actual executable
   segments. This replaces the fixed address cutoff, which is unreliable for
   rewritten PIE layouts.
+
+
+## LBM comparison
+
+The LBM driver builds the E9 plugin, prepares ELF site `0x27ad`, verifies the
+stored velocity field against native execution, profiles actual patch
+strategies, and times baseline libpatch, shared padding, and registered code
+with the same MallocSan runtime. It also measures both native binaries. The
+default workload is the original 100 x 100 x 130 grid and obstacle file with
+10 timesteps, reduced from the reference command's 3000 timesteps.
+
+The selected instruction is already seven bytes and already gets a jump in
+the original binary. This test evaluates registration on LBM and the cost of
+redirection and changes in post-handler deferral. Inspect the profiles before
+attributing a timing difference to trap elimination.
+
+```sh
+python3 /tmp/mallocsan-e9-prepared/tests/e9-prepared/lbm.py \
+  --lbm /home/big_data/cpu2017/benchspec/CPU/519.lbm_r/run/run_base_refrate_mytest-m64.0000/lbm_r_base.mytest-m64 \
+  --obstacles /home/big_data/cpu2017/benchspec/CPU/519.lbm_r/run/run_base_refrate_mytest-m64.0000/100_100_130_ldc.of \
+  --mallocsan /tmp/mallocsan-prepared-build/src/.libs/libmallocsan.so \
+  --baseline-libpatch /tmp/mallocsan-lbm-baseline-build/src/lib/libpatch.so \
+  --shared-libpatch /tmp/mallocsan-slots-build/src/lib/libpatch.so \
+  --e9tool /home/adel/git/e9patch/e9tool \
+  --results /tmp/mallocsan-lbm-final
+```
+
+The baseline libpatch used in this session was freshly built from
+`6f8c5c73995d911922a3c0e10acee57e89f70d90`, before shared padding. Each profile
+also includes a libpatch dump showing padding use and the selected patch
+algorithms. The dump helper runs only during profiling. Timed runs have runtime
+statistics disabled. `report.json` records timings, strategy counts, and the
+native velocity field's SHA-256.
+
+For the session's three timed runs, median seconds were 1.32 native, 28.76
+baseline MallocSan, 28.96 with shared padding, and 30.27 with shared padding plus
+registered E9 code. All stored velocity fields were byte-identical. Baseline
+and shared padding had 52 JUMP sites and 101,041,970 handler hits. Registration
+had 53 JUMP sites and 114,041,970 hits, including 13,000,000 hits on the relocated
+load. The relocated load lost its previous deferral, and another site became
+active. Shared padding reduced reservations from 21 to 10 bytes. These tests
+show no execution-time improvement on this LBM build. Raw samples, hashes,
+strategy counts, padding use and binary/library hashes are in
+`lbm-results.json`.

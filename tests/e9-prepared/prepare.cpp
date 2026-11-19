@@ -32,16 +32,18 @@ extern intptr_t e9_plugin_match(const Context *cxt)
     // Initial experiment covers only simple scalar register/memory MOV and ADD.
     if (i->mnemonic != MNEMONIC_MOV && i->mnemonic != MNEMONIC_ADD)
         return 0;
-    if (i->size >= 5 || i->relative || !i->hasMODRM() ||
+    if (i->relative || !i->hasMODRM() ||
         i->encoding.offset.opcode != 1 || !i->hasREX() ||
-        i->encoding.offset.rex != 0 || i->hasSIB() || i->hasDISP() || i->hasIMM())
+        i->encoding.offset.rex != 0 || i->hasSIB() || i->hasIMM())
         return 0;
     uint8_t modrm = i->getMODRM();
     uint8_t opcode = i->data[i->encoding.offset.opcode];
-    if ((modrm & 0xc0) || (modrm & 7) == 4 || (modrm & 7) == 5 ||
+    if ((modrm & 7) == 4 || (modrm & 7) == 5 ||
         (opcode != 0x89 && opcode != 0x8b && opcode != 0x03))
         return 0;
-    return 1;
+    if (i->size >= 5)
+        return (modrm & 0xc0) == 0x80 && i->encoding.size.disp == 4;
+    return (modrm & 0xc0) == 0 && !i->hasDISP();
 }
 
 extern void e9_plugin_code(const Context *cxt)
@@ -59,8 +61,10 @@ extern void e9_plugin_patch(const Context *cxt)
         Prepared p;
         p.target = 0x20000000 + functions.size() * 4096;
         p.bytes.assign(i->data, i->data + i->size);
-        p.bytes[i->encoding.offset.modrm] |= 0x80; // mod=10, disp32
-        p.bytes.insert(p.bytes.end(), 4, 0);
+        if (i->size < 5) {
+            p.bytes[i->encoding.offset.modrm] |= 0x80; // mod=10, disp32
+            p.bytes.insert(p.bytes.end(), 4, 0);
+        }
         intptr_t continuation = i->address + i->size;
         int64_t offset = continuation - (p.target + p.bytes.size() + 5);
         if (offset < INT32_MIN || offset > INT32_MAX)
