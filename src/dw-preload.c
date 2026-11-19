@@ -1198,16 +1198,10 @@ static bool check_candidate(size_t size)
 	return false;
 }
 
-/*
- * For now we will not taint objects allocated from libraries, and we assume
- * that this starts at that address. We should read /proc/self/maps and let the
- * user specify which libraries to exclude from tainting allocations.
- */
-static void *library_start = (void *)0x700000000000;
-
+/* E9-rewritten PIE executables can load above a fixed address threshold. */
 static bool check_caller(void *caller)
 {
-	return caller < library_start;
+	return dw_addr_in_main_object((uintptr_t)caller);
 }
 
 /*

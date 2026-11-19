@@ -6,11 +6,13 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include <libpatch/patch.h>
 
 #include "dw-exec-policy.h"
+#include "dw-protect.h"
 #include "dw-log.h"
 
 #define MAIN_OBJ_MAX_EXEC_SEGS 32
@@ -48,6 +50,51 @@ static __thread int exec_mapping_last_idx = -1;
  * handler).
  */
 static pthread_mutex_t exec_mapping_mu = PTHREAD_MUTEX_INITIALIZER;
+
+/* Explicit registrations remain valid through mapping-cache refreshes. */
+struct registered_code {
+	struct dw_exec_region region;
+	struct registered_code *next;
+};
+static struct registered_code *registered_code;
+
+bool dw_exec_policy_register_code(uintptr_t address, size_t size)
+{
+	struct registered_code *code;
+	bool protect = dw_protect_active;
+	dw_protect_active = false;
+	pthread_mutex_lock(&exec_mapping_mu);
+	for (code = registered_code; code; code = code->next) {
+		if (code->region.start == address && code->region.end == address + size) {
+			pthread_mutex_unlock(&exec_mapping_mu);
+			dw_protect_active = protect;
+			return true;
+		}
+	}
+	code = malloc(sizeof(*code));
+	if (code) {
+		code->region = (struct dw_exec_region){address, address + size};
+		code->next = registered_code;
+		registered_code = code;
+	}
+	pthread_mutex_unlock(&exec_mapping_mu);
+	dw_protect_active = protect;
+	return code != NULL;
+}
+
+static bool explicitly_registered_code(uintptr_t address)
+{
+	bool found = false;
+	pthread_mutex_lock(&exec_mapping_mu);
+	for (struct registered_code *code = registered_code; code; code = code->next) {
+		if (code->region.start <= address && address < code->region.end) {
+			found = true;
+			break;
+		}
+	}
+	pthread_mutex_unlock(&exec_mapping_mu);
+	return found;
+}
 
 static void add_main_object_exec_seg(uintptr_t start, uintptr_t end)
 {
@@ -300,7 +347,7 @@ bool dw_patch_disabled_for_addr(uintptr_t addr, uintptr_t *patch_insn_out)
 	if (patch_insn_out)
 		*patch_insn_out = 0;
 
-	if (dw_addr_in_main_object(addr))
+	if (dw_addr_in_main_object(addr) || explicitly_registered_code(addr))
 		return false;
 
 	found = find_exec_mapping_kind(addr, false, &kind);

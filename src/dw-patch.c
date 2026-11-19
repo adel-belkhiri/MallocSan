@@ -1,11 +1,18 @@
 #define _GNU_SOURCE
 
 #include <errno.h>
+#include <inttypes.h>
+#include <link.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
 #include <stdbool.h>
 #include <pthread.h>
 #include <stdatomic.h>
 
 #include "dw-patch.h"
+#include "dw-exec-policy.h"
+#include "mallocsan.h"
 #include "dw-log.h"
 #include "dw-protect.h"
 
@@ -63,6 +70,99 @@ static void patch_sync_mu_init(void)
 	(void)pthread_mutexattr_settype(&attr, PTHREAD_MUTEX_RECURSIVE);
 	(void)pthread_mutex_init(&patch_sync_mu, &attr);
 	(void)pthread_mutexattr_destroy(&attr);
+}
+
+/*
+ * Optional E9 manifest: one "ELF-relative-address size name" row per prepared
+ * function. E9 maps its code after dependency constructors, so registration
+ * happens on the first cold patch request, under patch_sync_mu.
+ */
+#define MAX_PREPARED_FUNCTIONS 64
+struct prepared_function {
+	uintptr_t address;
+	size_t size;
+	char name[64];
+	bool registered;
+};
+static struct prepared_function prepared_functions[MAX_PREPARED_FUNCTIONS];
+static size_t prepared_function_count;
+
+static int main_load_bias(struct dl_phdr_info *info, size_t size, void *data)
+{
+	(void)size;
+	if (!info->dlpi_name || !*info->dlpi_name) {
+		*(uintptr_t *)data = info->dlpi_addr;
+		return 1;
+	}
+	return 0;
+}
+
+static void load_prepared_functions(void)
+{
+	const char *path = getenv("DW_PREPARED_CODE");
+	char line[256];
+	uintptr_t bias = 0;
+	FILE *fp;
+
+	if (!path || !*path)
+		return;
+	fp = fopen(path, "r");
+	if (!fp) {
+		DW_LOG(ERROR, PATCH, "Cannot read prepared code manifest %s\n", path);
+		return;
+	}
+	dl_iterate_phdr(main_load_bias, &bias);
+	while (fgets(line, sizeof(line), fp)) {
+		struct prepared_function function = {0};
+		char extra;
+		if (line[0] == '#' || line[0] == '\n')
+			continue;
+		if (prepared_function_count == MAX_PREPARED_FUNCTIONS ||
+		    sscanf(line, "%" SCNxPTR " %zu %63s %c", &function.address,
+			   &function.size, function.name, &extra) != 3 ||
+		    !function.size || function.address > UINTPTR_MAX - bias ||
+		    function.size > UINTPTR_MAX - (function.address + bias)) {
+			DW_LOG(ERROR, PATCH, "Invalid prepared code manifest %s\n", path);
+			prepared_function_count = 0;
+			break;
+		}
+		function.address += bias;
+		prepared_functions[prepared_function_count++] = function;
+	}
+	fclose(fp);
+}
+
+int mallocsan_register_code(const char *name, void *address, size_t size)
+{
+	patch_status status;
+	bool protect = dw_protect_active;
+
+	dw_protect_active = false;
+	(void)pthread_once(&patch_sync_mu_once, patch_sync_mu_init);
+	(void)pthread_mutex_lock(&patch_sync_mu);
+	status = patch_register_function(name, (uintptr_t)address, size);
+	if (status == PATCH_OK && !dw_exec_policy_register_code((uintptr_t)address, size))
+		status = PATCH_ERR_SYS;
+	(void)pthread_mutex_unlock(&patch_sync_mu);
+	dw_protect_active = protect;
+	return status == PATCH_OK ? 0 : -EINVAL;
+}
+
+static void register_prepared_at(uintptr_t address)
+{
+	for (size_t i = 0; i < prepared_function_count; ++i) {
+		struct prepared_function *function = &prepared_functions[i];
+		if (address < function->address ||
+		    address - function->address >= function->size || function->registered)
+			continue;
+		int status = mallocsan_register_code(function->name,
+						    (void *)function->address, function->size);
+		if (status == 0)
+			function->registered = true;
+		else
+			DW_LOG(WARNING, PATCH, "Prepared code registration failed at %p (%d)\n",
+				   (void *)function->address, status);
+	}
 }
 
 static inline bool patch_q_is_empty(void)
@@ -697,6 +797,7 @@ static int patch_entry_sync_locked(struct insn_entry *entry,
 
 	(void)pthread_once(&patch_sync_mu_once, patch_sync_mu_init);
 	(void)pthread_mutex_lock(&patch_sync_mu);
+	register_prepared_at(entry_initial_addr(entry));
 	rc = patch_entry_sync(entry, safe_sites);
 	(void)pthread_mutex_unlock(&patch_sync_mu);
 	return rc;
@@ -771,6 +872,7 @@ void dw_patch_runtime_init(void)
 
 	(void)patch_init(options, sizeof(options) / sizeof(struct patch_option));
 
+	load_prepared_functions();
 	(void)pthread_once(&patch_sync_mu_once, patch_sync_mu_init);
 	if (pthread_atfork(dw_patch_atfork_prepare, dw_patch_atfork_parent,
 			   dw_patch_atfork_child) != 0)
