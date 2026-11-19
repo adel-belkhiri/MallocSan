@@ -57,8 +57,8 @@ python3 /tmp/mallocsan-e9-prepared/tests/e9-prepared/run.py \
   --results /tmp/mallocsan-prepared-final
 ```
 
-This builds a PIE executable and checks two ASLR runs, ADD results and arithmetic
-flags, out-of-bounds reporting after a jump is active, and direct registration
+This builds PIE executables and checks two ASLR runs, ADD results and arithmetic
+flags, legacy MOVSD load/store values and upper-lane behavior, out-of-bounds reporting after a jump is active, and direct registration
 of anonymous code through the public API. It requires seven-byte JUMP sites in
 the runtime statistics. It also times the original store, the E9-rewritten
 store without registration, and the E9-rewritten store with registration.
@@ -86,7 +86,9 @@ alternates the order of three timed runs with the same MallocSan build.
 - The plugin supports a restricted legacy encoding of scalar MOV and ADD with
   one REX prefix, no SIB or immediate. Short instructions must have no
   displacement. Already wide instructions must have a disp32. Unsupported
-  sites do not match. The manifest adapter accepts up to 64 generated functions.
+  sites do not match. Four-byte legacy MOVSD loads/stores with a bare GPR
+  address are also supported and widened to eight bytes. The manifest adapter
+  accepts up to 64 generated functions.
 - Generated registration requires libpatch's WXE option disabled, as in the
   current MallocSan runtime. Separate writable/executable aliases are rejected.
 - Registration supplies function boundaries, with no unwind or original-PC
@@ -140,3 +142,25 @@ active. Shared padding reduced reservations from 21 to 10 bytes. These tests
 show no execution-time improvement on this LBM build. Raw samples, hashes,
 strategy counts, padding use and binary/library hashes are in
 `lbm-results.json`.
+
+
+## farzam-node deployment
+
+A source snapshot and fresh dependency builds are deployed under
+`/home/farzam/bench/mallocsan-e9-dfb16f9` on `farzam-node`. The source snapshot
+uses the branch's pinned libolx `c70d5e2` and libpatch `b8ac1b0`. Explicitly put
+the new dependency directories first in `LD_LIBRARY_PATH`, since that machine's
+shell otherwise prefers the older MallocSan installation.
+
+The remote memalign regression demonstrated that a library allocation and an
+application allocation were both being tagged. Applying the same caller filter
+used by malloc and posix_memalign leaves only the application allocation tagged.
+This avoids tagging an internal libgomp memalign allocation. The test driver is
+`tests/memalign-caller/run.py`.
+
+The remote E9 probe suite passed registration, bounds reporting, arithmetic
+flags, ASLR, and MOVSD load/store register-state checks. Remote 619.lbm_s uses
+the full 200 x 200 x 260 grid, so short-run validation includes substantial
+initialization overhead. Full reference commands use 2000 timesteps. The
+user-provided prior averages are 1820 seconds native and 35000 seconds with the
+old MallocSan. These are reference figures, not new measurements.

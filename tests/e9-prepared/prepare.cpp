@@ -29,7 +29,17 @@ extern void *e9_plugin_init(const Context *cxt)
 extern intptr_t e9_plugin_match(const Context *cxt)
 {
     const auto *i = cxt->I;
-    // Initial experiment covers only simple scalar register/memory MOV and ADD.
+    // Legacy scalar MOVSD with a bare GPR address. Widening preserves its
+    // memory-load upper-lane clearing and memory-store semantics.
+    if (i->mnemonic == MNEMONIC_MOVSD && i->size == 4 &&
+        i->data[0] == 0xf2 && i->data[1] == 0x0f &&
+        (i->data[2] == 0x10 || i->data[2] == 0x11) &&
+        i->hasMODRM() && i->encoding.offset.modrm == 3 &&
+        !i->relative && !i->hasSIB() && !i->hasDISP() && !i->hasIMM()) {
+        uint8_t modrm = i->getMODRM();
+        return !(modrm & 0xc0) && (modrm & 7) != 4 && (modrm & 7) != 5;
+    }
+    // Simple scalar register/memory MOV and ADD.
     if (i->mnemonic != MNEMONIC_MOV && i->mnemonic != MNEMONIC_ADD)
         return 0;
     if (i->relative || !i->hasMODRM() ||

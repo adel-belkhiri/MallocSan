@@ -40,12 +40,12 @@ def protected_env(args, manifest, stats):
     return env
 
 
-def check_jumps(stats, expected):
+def check_jumps(stats, expected, length="7"):
     rows = [re.split(r"\s{2,}", row.strip()) for row in stats.read_text().splitlines()
             if re.match(r"^\d+\s+0x", row)]
-    prepared = [row for row in rows if row[5] == "7"]
+    prepared = [row for row in rows if row[5] == length]
     if len(prepared) != expected or any(row[11] != "1" for row in prepared):
-        raise RuntimeError(f"Expected {expected} seven-byte JUMP sites in {stats}")
+        raise RuntimeError(f"Expected {expected} {length}-byte JUMP sites in {stats}")
 
 
 def reduced_input(source, output, stride):
@@ -193,7 +193,25 @@ def main():
     if result.stdout.strip() != "value=19999":
         raise RuntimeError("Public registration probe failed")
     check_jumps(stats, 1)
-    print("Passed PIE/ASLR, arithmetic flags, bounds reporting, and public API probes.", flush=True)
+    sse = args.results / "sse"
+    run(["gcc", "-O2", "-fno-builtin", "-fPIE", "-pie", source / "sse.c",
+         source / "sse.s", "-o", sse])
+    sse_site = next(int(row.split()[0], 16)
+                    for row in run(["nm", "-n", sse]).stdout.splitlines()
+                    if row.split()[-1] == "prepared_sse_site")
+    sse_store_site = next(int(row.split()[0], 16)
+                          for row in run(["nm", "-n", sse]).stdout.splitlines()
+                          if row.split()[-1] == "prepared_sse_store_site")
+    sse_manifest = rewrite(args, sse, args.results / "sse.prepared",
+                           f"addr=={sse_site} || addr=={sse_store_site}")
+    native_sse = run([args.results / "sse.prepared"])
+    sse_stats = args.results / "sse.stats"
+    protected_sse = run([args.results / "sse.prepared"],
+                        env=protected_env(args, sse_manifest, sse_stats))
+    if native_sse.stdout != protected_sse.stdout:
+        raise RuntimeError("MOVSD values or upper lane changed")
+    check_jumps(sse_stats, 2, "8")
+    print("Passed PIE/ASLR, arithmetic flags, MOVSD lanes, bounds reporting, and public API probes.", flush=True)
     compare_store(args, source)
     if args.mcf:
         compare_mcf(args)
