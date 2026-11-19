@@ -26,9 +26,13 @@ def digest(path):
 
 
 def read_stats(path):
-    return [re.split(r"\s{2,}", line.strip())
-            for line in path.read_text().splitlines()
-            if re.match(r"^\d+\s+0x", line)]
+    # Function names can contain spaces or exceed the printed column width.
+    row = re.compile(
+        r"^(\d+)\s+(0x[0-9a-f]+)\s+(.+?)\s+(0x[0-9a-f]+)"
+        r"\s+(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s+(\d+)"
+        r"\s+(\d+)\s+(\d+)\s+(\d+)\s+(.+)$")
+    return [match.groups() for line in path.read_text().splitlines()
+            if (match := row.match(line))]
 
 
 def main():

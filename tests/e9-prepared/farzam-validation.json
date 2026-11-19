@@ -1,0 +1,42 @@
+{
+  "machine": "farzam-node",
+  "benchmark": "619.lbm_s",
+  "grid": [
+    200,
+    200,
+    260
+  ],
+  "threads": 1,
+  "runtime_source_revision": "716f057",
+  "test_and_plugin_revision": "50f2a1c",
+  "libpatch_revision": "b8ac1b0246dc2ccf183f6ddef75932e8d31e068c",
+  "libolx_revision": "c70d5e2fe32981b613ebe0bab89b8c5d07954e22",
+  "validation": {
+    "timesteps": 1,
+    "native_seconds": 3.927291786298156,
+    "new_runtime_seconds": 544.796968895942,
+    "stdout_identical": true,
+    "protected_allocations": 2,
+    "sites": 241,
+    "strategies": {
+      "1": 241
+    },
+    "note": "Single correctness/profile run, including initialization and final statistics. Not a full reference timing."
+  },
+  "regressions": {
+    "generated_function_registration": "passed",
+    "shared_nop_slots": "passed",
+    "memalign_before_protected": 2,
+    "memalign_after_protected": 1,
+    "e9_pie_aslr_bounds_arithmetic": "passed",
+    "movsd_load_store_bits_and_lanes": "passed"
+  },
+  "prior_averages_provided_by_user": {
+    "reference_timesteps": 2000,
+    "native_seconds": 1820,
+    "old_mallocsan_seconds": 35000
+  },
+  "remote_experiment_root": "/home/farzam/bench/mallocsan-e9-dfb16f9",
+  "live_state_file": "experiment-state.json",
+  "full_reference_log": "reference-batch.log"
+}
