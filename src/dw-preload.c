@@ -1352,7 +1352,7 @@ void *memalign(size_t alignment, size_t size)
 	bool save_active = dw_protect_active;
 	dw_protect_active = false;
 
-	if (save_active && check_candidate(size))
+	if (save_active && check_caller(__builtin_return_address(0)) && check_candidate(size))
 		ret = dw_memalign_protect(alignment, size, __builtin_return_address(0));
 	else
 		ret = __libc_memalign(alignment, size);
