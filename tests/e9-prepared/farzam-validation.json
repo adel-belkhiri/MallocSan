@@ -38,5 +38,44 @@
   },
   "remote_experiment_root": "/home/farzam/bench/mallocsan-e9-dfb16f9",
   "live_state_file": "experiment-state.json",
-  "full_reference_log": "reference-batch.log"
+  "full_reference_log": "reference-batch.log",
+  "lbm_registered_variant": {
+    "status": "stopped_due_to_neighbor_patch_regression",
+    "completed": false,
+    "captured": "2026-11-19 17:38:09",
+    "native_rewritten_stdout_identical": true,
+    "prepared_instruction": {
+      "original_elf_address": "0x8193",
+      "length": 8,
+      "strategy": 1,
+      "hits_at_stop": 5263158
+    },
+    "following_instruction": {
+      "original_elf_address": "0x8197",
+      "length": 4,
+      "strategy": 4,
+      "hits_at_stop": 5263158
+    },
+    "explanation": "Registration installed a jump on the widened MOVSD. E9 B2 made libpatch fail to patch the following store, which used single stepping. The experiment was intentionally killed after capturing live counters. Its raw coordinator exit status is -9. This is an incomplete profile, not a completed timing measurement.",
+    "runtime_mapping_bytes": {
+      "0x8193": "e9 00 00 00 f2",
+      "0x8197": "f2 0f 11 00",
+      "linear_decode_next_pc": "0x8198",
+      "runtime_mapping_file_offset": "0xf193",
+      "note": "The fifth byte of the E9 B2 jump is also the following MOVSD's F2 prefix. The original ELF .text bytes are retained separately, so ordinary objdump of .text does not show this runtime remapping."
+    }
+  },
+  "full_reference_launch_snapshot": {
+    "status": "running_at_record_time",
+    "started": "2026-11-19 17:38:09 EST",
+    "repetitions": 3,
+    "timesteps": 2000,
+    "threads": 1,
+    "uses_e9_rewrite": false,
+    "shared_padding_enabled": true,
+    "coordinator_pid": 384726,
+    "launcher_pid": 384877,
+    "first_benchmark_pid": 384897,
+    "actual_new_library_mappings_verified": true
+  }
 }

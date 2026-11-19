@@ -164,3 +164,39 @@ the full 200 x 200 x 260 grid, so short-run validation includes substantial
 initialization overhead. Full reference commands use 2000 timesteps. The
 user-provided prior averages are 1820 seconds native and 35000 seconds with the
 old MallocSan. These are reference figures, not new measurements.
+
+
+The remote one-timestep original-binary validation completed in 544.797 seconds,
+matched native stdout, protected both grids, and classified all 241 observed
+sites as JUMP. This includes expensive full-grid initialization and final
+statistics and does not predict the 2000-timestep runtime.
+
+For an actual LBM registration test, ELF site `0x8193` (a four-byte MOVSD load)
+was widened to eight bytes in a registered fragment. E9 used B2, with zero
+static trap patches, and its native output matched the original. A partial
+MallocSan profile confirmed JUMP on the generated load for 5,263,158 accesses.
+The following store at `0x8197` failed libpatch patching and used single stepping
+for the same number of accesses. The experiment was intentionally stopped.
+The raw `-9` exit in the coordinator log records this manual stop.
+
+This exposes an integration limit: E9 B2 can use an overlapping instruction
+encoding at an adjacent boundary, while libpatch discovers instruction
+boundaries by linearly decoding the function. Registering the new fragment
+addresses its own lookup, but does not repair decoding or patch constraints
+at neighboring original instructions.
+
+The full three-reference-run batch uses the original LBM binary with the new
+MallocSan runtime and shared padding. Its copied launcher snapshots each
+repetition's stdout and statistics. The coordinator runs SPEC's `specdiff`
+with the reference tolerance after all three repetitions. Read
+`experiment-state.json` and `reference-batch.log` in the remote experiment
+directory for live state and eventual timing results. The launch snapshot and
+partial-profile findings are recorded in `farzam-validation.json`.
+
+
+Inspection of the E9 runtime mapping confirmed the boundary conflict. At
+`0x8193` the patched bytes are `e9 00 00 00 f2`. Its fifth byte at `0x8197`
+also serves as the following MOVSD's `f2` prefix. Linear decoding advances to
+`0x8198`, omitting the real store entry at `0x8197`. E9 retains the original
+ELF .text view separately from its runtime remapping, so the mapping bytes
+were inspected through E9's configuration rather than ordinary .text output.
