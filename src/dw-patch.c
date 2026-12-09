@@ -182,15 +182,15 @@ static bool make_probe(struct insn_entry *entry, uintptr_t address, bool around,
 		.probe.read_registers = 0,
 		.probe.write_registers = 0,
 		/*
-		 * Declare every register clobbered so libpatch performs a full
-		 * xsave/xrstor around the probe. A GP-only mask leaves bit
-		 * PATCH_REGS_X86_64_SSE clear, which makes libpatch set
-		 * TRAMPOLINE_SKIP_XMM and skip the xmm save entirely -- and then any
-		 * SSE the compiler emits anywhere in the probe callback chain silently
-		 * destroys the application's live vector registers. Paying the full
-		 * save is ~6% on a probe-bound loop and removes that whole class of
-		 * bug, including xmm8-15 and AVX which the narrower xmm0-7 save does
-		 * not cover.
+		 * Declare every register clobbered. libpatch always saves
+		 * xmm0-7 around a probe, but it adds a full xsave/xrstor only when
+		 * the clobber mask has extended-state bits set and the patched
+		 * function itself uses SIMD/FPU instructions. With a GP-only mask,
+		 * any SSE/AVX the compiler emits in the probe callback chain could
+		 * silently clobber the application's live xmm8-15 and AVX upper
+		 * halves. The full save cost ~6% on a probe-bound loop (measured
+		 * against skipping the xmm save entirely) and removes that whole
+		 * class of bug.
 		 */
 		.probe.clobber_registers = PATCH_REGS_ALL,
 		.probe.user_data = entry,
