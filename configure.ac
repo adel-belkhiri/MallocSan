@@ -60,7 +60,7 @@ AS_IF([test "x$with_bundled_libpatch" = "xyes"], [
       [[uintptr_t original_pc = 0;
         return patch_olx_original_pc((uintptr_t)0, &original_pc) != PATCH_OK;]])],
     [],
-    [AC_MSG_ERROR([libpatch is missing patch_olx_original_pc; use adel-belkhiri/libpatch x86_64-probe-performance commit 8f296d7/e01eaf0 or newer])])
+    [AC_MSG_ERROR([libpatch is missing patch_olx_original_pc; use the mallocsan branch of https://github.com/adel-belkhiri/libpatch (the external/libpatch submodule)])])
 
   CPPFLAGS="$save_CPPFLAGS"
   LIBS="$save_LIBS"

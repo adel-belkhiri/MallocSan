@@ -4,4 +4,4 @@
 [submodule "external/libpatch"]
 	path = external/libpatch
 	url = https://github.com/adel-belkhiri/libpatch.git
-	branch = x86_64-probe-performance
+	branch = mallocsan
